@@ -712,7 +712,8 @@ function M.new(validator, extension_name, schema_path)
     checker.schema = loaded
     -- The validator is injected from an independent source, so the shape of
     -- what it returns is not this module's to assume.
-    checker.has_attributes = loaded ~= nil and next(loaded.attributes or {}) ~= nil
+    checker.has_attributes = type(loaded) == 'table' and type(loaded.attributes) == 'table'
+      and next(loaded.attributes) ~= nil
   end
   checker:_settle()
 

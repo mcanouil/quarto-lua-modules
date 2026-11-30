@@ -879,6 +879,14 @@ do
 
   local previous_quarto = _G.quarto
   local previous_exit = os.exit
+  local previous_getenv = os.getenv
+
+  -- Strict mode stays off here whatever the shell exports, so only
+  -- `strict_checker` turns it on.
+  os.getenv = function(name)
+    if name == 'QUARTO_SCHEMA_STRICT' then return nil end
+    return previous_getenv(name)
+  end
 
   --- Records an `os.exit` call rather than ending the run, so that a module
   --- which stops a render is a failed check instead of a truncated report.
@@ -1923,6 +1931,19 @@ do
     equal(#recorded, 0, 'a validator that returns no schema and no error reports nothing')
   end
 
+  do
+    install_stubs()
+    local ok, checker = pcall(check_mod.new,
+      stub_validator({ schema = { options = {}, shortcodes = {}, attributes = 'Div' } }), 'demo')
+    check(ok, 'an `attributes` section that is not a map does not raise',
+      not ok and tostring(checker) or nil)
+    if ok then
+      local attributes = { size = '3' }
+      check(checker:element({ t = 'Div', classes = {}, identifier = '', attributes = attributes })
+        == attributes, 'an `attributes` section that is not a map checks nothing', 'a different table')
+    end
+  end
+
   --- Run `fn`, and return the status of every `os.exit` call it makes.
   local function exit_codes(fn)
     local codes = {}
@@ -2131,6 +2152,7 @@ do
   equal(exits, 0, 'no path calls `os.exit`')
 
   os.exit = previous_exit
+  os.getenv = previous_getenv
   _G.quarto = previous_quarto
 end
 
