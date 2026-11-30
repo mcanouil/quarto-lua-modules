@@ -395,8 +395,10 @@ function Checker:option(key)
   return self.resolved.merged[key]
 end
 
---- Check one element's attributes against the `attributes` section, and return
---- what they resolve to.
+--- Check a table of attributes against one named group of the `attributes`
+--- section and `_any`, and return what they resolve to. A filter that holds a
+--- Pandoc element calls `element` instead, which picks the groups from the
+--- element itself.
 ---
 --- The section declares a map of groups. A group is named after the element it
 --- describes, such as `Header` or `CodeBlock`, or after the class the extension

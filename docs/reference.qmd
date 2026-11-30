@@ -194,7 +194,7 @@ It needs `string.lua`.
 
 ## schema-check.lua
 
-Checks a document, a shortcode call, a code cell, and an output format against the extension's `_schema.yml`.
+Checks a document, a shortcode call, an element, a code cell, and an output format against the extension's `_schema.yml`.
 It needs `logging.lua` and `string.lua`.
 
 The validator is passed to the module as an argument, not loaded by it.
