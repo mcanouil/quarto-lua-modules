@@ -16,20 +16,24 @@
 --- vendored copy of this module then knows nothing about where the validator
 --- was vendored, so the two sources stay independent. The validator must
 --- provide `load_schema`, `validate`, `validate_shortcode`,
---- `extract_meta_options`, `validate_attributes`, `validate_format` and
---- `validate_cells`.
+--- `extract_meta_options`, `validate_attributes`, `validate_format`,
+--- `validate_cells` and `validate_element`.
 ---
---- The last three are newer than the rest of that list, so a validator
+--- The last four are newer than the rest of that list, so a validator
 --- vendored before one of them exists is reported rather than called. The
 --- others are required outright and a validator without one of them raises.
+--- `validate_element` arrived in Quarto Wizard schema 2.5.0.
 ---
 --- `validate_format` must also be the one that reads the top level of the
 --- metadata, which is Quarto Wizard 3.6.0 or newer. An older one looks for the
 --- format name as a metadata key, which a document never has, so it would
 --- report nothing whatever the document wrote.
 ---
---- Nothing here stops a render. A schema is configuration, and a fault in the
---- configuration must not remove the document.
+--- Nothing here stops a render unless the environment variable
+--- `QUARTO_SCHEMA_STRICT` is `1`. A schema is configuration, and a fault in the
+--- configuration must not remove the document. Strict mode is for the CI of an
+--- extension's own repository, where a finding of an error kind must fail the
+--- build. Authors never set it.
 
 local M = {}
 
@@ -80,6 +84,9 @@ local str = load_sibling('string.lua')
 --- `misuse` is the one kind that is not about the document. It reports a fault
 --- in the extension calling this module, and it is an error because the caller
 --- is handed no value and would otherwise carry on with nil.
+---
+--- `outdated_validator` reports a vendored validator that lacks a function this
+--- module calls. It is an error, because a whole section goes unchecked.
 --- @type table<string, string>
 local SEVERITY = {
   schema = 'error',
@@ -95,6 +102,23 @@ local SEVERITY = {
   format_warning = 'warning',
   cell_error = 'warning',
   cell_warning = 'warning',
+  outdated_validator = 'error',
+}
+
+--- The kinds that stop a render in strict mode, whatever level `SEVERITY` gives
+--- them for authors. A warning kind never does. `outdated_validator` does not
+--- either, so a checker paired with an older validator keeps the checks that
+--- validator can run.
+--- @type table<string, boolean>
+local STRICT_KINDS = {
+  schema = true,
+  misuse = true,
+  missing_argument = true,
+  option_error = true,
+  call_error = true,
+  attribute_error = true,
+  format_error = true,
+  cell_error = true,
 }
 
 --- The reporting function for each level.
@@ -199,6 +223,7 @@ end
 --- @field meta table|nil The metadata `options` was given, which `format` reads
 --- @field formats table<string, table> What each format checked so far resolved to
 --- @field unavailable table<string, boolean> Validator functions already reported missing
+--- @field strict boolean Whether a finding of a kind in `STRICT_KINDS` ends the render
 local Checker = {}
 Checker.__index = Checker
 
@@ -206,6 +231,10 @@ Checker.__index = Checker
 --- A kind with no entry in `SEVERITY` is a fault in this module, and it says so
 --- rather than reporting the finding at a level nobody chose. It is reported
 --- rather than raised, because a fault here must not remove a document.
+---
+--- In strict mode, a kind in `STRICT_KINDS` is logged as an error and then ends
+--- the render with exit status 1. It exits rather than raises, because Quarto 1
+--- logs an error raised in a filter and still renders the document.
 --- @param kind string A key of `SEVERITY`
 --- @param message string The message to report
 --- @return nil
@@ -215,6 +244,11 @@ function Checker:_report(kind, message)
   if level == nil then
     log.log_error(self.extension, string.format(
       'schema-check has no severity for "%s": %s', tostring(kind), message))
+    return
+  end
+  if self.strict and STRICT_KINDS[kind] then
+    log.log_error(self.extension, message)
+    os.exit(1)
     return
   end
   REPORTERS[level](self.extension, message)
@@ -236,8 +270,8 @@ end
 
 --- Whether the validator provides one function, reporting it once if not.
 ---
---- `validate_attributes`, `validate_format` and `validate_cells` are newer than
---- the rest of the contract, so a validator vendored before one of them exists
+--- `validate_attributes`, `validate_format`, `validate_cells` and
+--- `validate_element` are newer than the rest of the contract, so a validator vendored before one of them exists
 --- satisfies everything else and still lacks them. Calling one raises, and a raise removes the
 --- document, which is the one thing this module promises not to do.
 ---
@@ -253,7 +287,7 @@ function Checker:_provides(name)
   end
   if not self.unavailable[name] then
     self.unavailable[name] = true
-    self:_report('misuse', string.format(
+    self:_report('outdated_validator', string.format(
       'schema-check: the validator provides no `%s`, so nothing was checked with it', name))
   end
   return false
@@ -423,6 +457,45 @@ function Checker:attributes(attributes, group)
   return resolved
 end
 
+--- Check one element's attributes against every group of the `attributes`
+--- section that applies to it, and return what they resolve to.
+---
+--- The validator picks the groups from the element: one for each of its
+--- classes, in the element's order, then the group named after the identifier
+--- prefix, then the element type, then `_any`. The first group that declares an
+--- attribute decides it. A class with no group adds nothing.
+---
+--- This reports only, as `attributes` does, and an undeclared attribute is
+--- ignored, because an element carries attributes from Quarto and from other
+--- filters.
+--- @param el table A Pandoc element with `t`, `classes`, `identifier` and `attributes`
+--- @return table<string, any>|nil resolved The attributes with the schema applied
+--- @usage local attributes = checker:element(div)
+function Checker:element(el)
+  if type(el) ~= 'table' and type(el) ~= 'userdata' then
+    self:_report('misuse', string.format(
+      'schema-check: `element` needs a Pandoc element, got %s', type(el)))
+    return nil
+  end
+
+  --- @type table<string, any>
+  local attributes = el.attributes or {}
+
+  --- @type table|nil
+  local loaded = self.schema
+  if loaded == nil or next(loaded.attributes or {}) == nil then
+    return attributes
+  end
+  if not self:_provides('validate_element') then
+    return attributes
+  end
+
+  local _, errors, warnings, merged =
+    self.validator.validate_element(el.t, el.classes, el.identifier, attributes, loaded)
+  self:_report_findings('attribute', errors, warnings)
+  return merged
+end
+
 --- Check one code cell's comment-pipe options against the `cells` section, and
 --- return what they resolve to.
 ---
@@ -514,18 +587,23 @@ end
 --- Check one shortcode call against its entry in the schema.
 --- This reports only. Nothing about the rendered output changes, so an
 --- unrecognised attribute is surfaced rather than dropped.
+---
+--- The result tells the caller whether a required argument was missing. The
+--- missing argument is already reported, so a caller that returns early on
+--- `false` must not report it again.
 --- @param name string Shortcode name
 --- @param args table<integer, any> Positional arguments
 --- @param kwargs table<string, any> Key-value options for the call
---- @return nil
+--- @return boolean complete `false` when a required argument is missing, `true` otherwise
+--- @usage if not checker:call('iconify', args, kwargs) then return pandoc.Null() end
 function Checker:call(name, args, kwargs)
   --- @type table|nil
   local loaded = self.schema
-  if loaded == nil then return end
+  if loaded == nil then return true end
 
   --- @type table|nil
   local entry = loaded.shortcodes and loaded.shortcodes[name]
-  if entry == nil then return end
+  if entry == nil then return true end
 
   args = args or {}
   kwargs = kwargs or {}
@@ -572,12 +650,13 @@ function Checker:call(name, args, kwargs)
       self:_report('missing_argument', string.format(
         'The "%s" shortcode needs its "%s" argument.%s', name, argument.name, advice))
     end
-    return
+    return false
   end
 
   for _, message in ipairs(errors) do
     self:_report('call_error', message)
   end
+  return true
 end
 
 -- ============================================================================
@@ -588,6 +667,9 @@ end
 --- A schema that cannot be read is reported, and the checker it returns does
 --- nothing: `options` gives an empty table and `call` gives no message.
 ---
+--- The checker reads `QUARTO_SCHEMA_STRICT` once, here, so one render sees one
+--- value. Strict mode is on only when the variable is exactly `1`.
+---
 --- The path is resolved with `quarto.utils.resolve_path`, which answers
 --- relative to the entry point that is running rather than to the extension
 --- directory. An entry point in a subdirectory therefore has to say where the
@@ -595,7 +677,7 @@ end
 --- schema is read once for the render and not once for each call.
 --- @param validator table The validator, with `load_schema`, `validate`,
 ---   `validate_shortcode`, `extract_meta_options`, `validate_attributes`,
----   `validate_format` and `validate_cells`
+---   `validate_format`, `validate_cells` and `validate_element`
 --- @param extension_name string The extension name every message carries
 --- @param schema_path string|nil The schema to read, relative to the entry
 ---   point that is running. Defaults to `_schema.yml`.
@@ -613,6 +695,7 @@ function M.new(validator, extension_name, schema_path)
     meta = nil,
     formats = {},
     unavailable = {},
+    strict = os.getenv('QUARTO_SCHEMA_STRICT') == '1',
   }, Checker)
 
   -- The default is chosen here rather than in the signature, so a caller that

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- feat: Add `Checker:element`, strict mode through `QUARTO_SCHEMA_STRICT`, and a result from `Checker:call`. `Checker:element` needs Quarto Wizard schema 2.5.0, and `vendor.sh --declare` now pins that release.
+
 ## 2.14.0 (2026-11-26)
 
 - fix: `extract_div` walks the blocks with `Div:walk`, which Quarto 2 supports, instead of `pandoc.walk_block`.
