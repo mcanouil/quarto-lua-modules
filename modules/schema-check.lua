@@ -106,20 +106,14 @@ local SEVERITY = {
 }
 
 --- The kinds that stop a render in strict mode, whatever level `SEVERITY` gives
---- them for authors. A warning kind never does. `outdated_validator` does not
---- either, so a checker paired with an older validator keeps the checks that
---- validator can run.
+--- them for authors: every kind except the warning kinds and
+--- `outdated_validator`. The latter keeps a checker paired with an older
+--- validator running the checks that validator can run.
 --- @type table<string, boolean>
-local STRICT_KINDS = {
-  schema = true,
-  misuse = true,
-  missing_argument = true,
-  option_error = true,
-  call_error = true,
-  attribute_error = true,
-  format_error = true,
-  cell_error = true,
-}
+local STRICT_KINDS = {}
+for kind in pairs(SEVERITY) do
+  STRICT_KINDS[kind] = not kind:match('_warning$') and kind ~= 'outdated_validator'
+end
 
 --- The reporting function for each level.
 --- @type table<string, function>

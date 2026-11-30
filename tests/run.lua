@@ -77,6 +77,22 @@ local function write(path, text)
   handle:close()
 end
 
+--- Read a file, or an empty string when it cannot be opened.
+local function read(path)
+  local handle = io.open(path, 'r')
+  if not handle then
+    return ''
+  end
+  local text = handle:read('a')
+  handle:close()
+  return text
+end
+
+--- Quote a path for the shell.
+local function quote(text)
+  return "'" .. text:gsub("'", "'\\''") .. "'"
+end
+
 --- Every function a module exports, so a new one cannot be added untested
 --- without this list disagreeing with the module.
 local EXPECTED = {
@@ -154,9 +170,6 @@ do
     handle:close()
   end
   check(#with_siblings == 7, 'seven modules load a sibling', table.concat(with_siblings, ', '))
-  local function quote(text)
-    return "'" .. text:gsub("'", "'\\''") .. "'"
-  end
   pandoc.system.with_temporary_directory('lua-modules', function(tmp)
     local project = tmp .. '/with space'
     local vendor = project .. '/_extensions/probe/_vendor/quarto-lua-modules'
@@ -187,16 +200,6 @@ do
     write(project .. '/_extensions/probe/probe.js', '')
     write(project .. '/_quarto.yml', 'project:\n  type: default\n')
     write(project .. '/doc.qmd', '---\ntitle: Probe\nformat: html\n---\n\n{{< probe >}}\n')
-
-    local function read(path)
-      local handle = io.open(path, 'r')
-      if not handle then
-        return ''
-      end
-      local text = handle:read('a')
-      handle:close()
-      return text
-    end
 
     --- The rendered page, and the engine's output for the failure detail.
     local function render(command)
@@ -781,18 +784,6 @@ do
   --- with each engine on the PATH. A filter writes every engine value into the
   --- page, and the check compares them with the expected values and across
   --- the two engines.
-  local function quote(text)
-    return "'" .. text:gsub("'", "'\\''") .. "'"
-  end
-  local function read(path)
-    local handle = io.open(path, 'r')
-    if not handle then
-      return ''
-    end
-    local text = handle:read('a')
-    handle:close()
-    return text
-  end
   local filter = table.concat({
     "local engine = require(quarto.utils.resolve_path('_vendor/engine.lua'):gsub('%.lua$', ''))",
     'function Pandoc(doc)',
@@ -1903,6 +1894,21 @@ do
     equal(#recorded, 0, 'a shortcode absent from the schema is not checked')
   end
 
+  --- Build a checker with `QUARTO_SCHEMA_STRICT` set to `value` while it reads it.
+  --- `source` is a validator, or the `spec` of a stub validator.
+  local function strict_checker(value, source)
+    local validator = type(source.load_schema) == 'function' and source or stub_validator(source)
+    local previous_getenv = os.getenv
+    os.getenv = function(name)
+      if name == 'QUARTO_SCHEMA_STRICT' then return value end
+      return previous_getenv(name)
+    end
+    local ok, checker = pcall(check_mod.new, validator, 'demo')
+    os.getenv = previous_getenv
+    assert(ok, checker)
+    return checker
+  end
+
   --- An element as a filter receives it, with the four fields `element` reads.
   local function element_of(t, classes, identifier, attributes)
     return { t = t, classes = classes, identifier = identifier, attributes = attributes }
@@ -1957,14 +1963,11 @@ do
 
   do
     install_stubs()
-    local previous_getenv = os.getenv
-    os.getenv = function(name) if name == 'QUARTO_SCHEMA_STRICT' then return '1' end end
     local validator = stub_validator({
       schema = { options = {}, shortcodes = {}, attributes = { _any = {} } },
     })
     validator.validate_element = nil
-    local checker = check_mod.new(validator, 'demo')
-    os.getenv = previous_getenv
+    local checker = strict_checker('1', validator)
     local attributes = { size = '3' }
     local exits_before = exits
     local ok, resolved = pcall(checker.element, checker, element_of('Div', {}, '', attributes))
@@ -2012,19 +2015,6 @@ do
       'call: returns true for a shortcode the schema does not declare')
     local bare = check_mod.new(stub_validator({ err = 'Could not open schema file: _schema.yml' }), 'demo')
     equal(bare:call('iconify', {}, {}), true, 'call: returns true without a schema')
-  end
-
-  --- Build a checker with `QUARTO_SCHEMA_STRICT` set to `value` while it reads it.
-  local function strict_checker(value, spec)
-    local previous_getenv = os.getenv
-    os.getenv = function(name)
-      if name == 'QUARTO_SCHEMA_STRICT' then return value end
-      return previous_getenv(name)
-    end
-    local ok, checker = pcall(check_mod.new, stub_validator(spec), 'demo')
-    os.getenv = previous_getenv
-    assert(ok, checker)
-    return checker
   end
 
   --- Run `fn`, and return the status of every `os.exit` call it makes.
@@ -2111,18 +2101,6 @@ do
   --- Render the `element-check` fixture with each engine on the PATH. Its filter
   --- checks every Div with `Checker:element` against the validator the fixture
   --- vendors, and writes the resolved attributes into the page.
-  local function quote(text)
-    return "'" .. text:gsub("'", "'\\''") .. "'"
-  end
-  local function read(path)
-    local handle = io.open(path, 'r')
-    if not handle then
-      return ''
-    end
-    local text = handle:read('a')
-    handle:close()
-    return text
-  end
   local function document(value)
     return '---\ntitle: Element\nformat: html\nfilters:\n  - element-check\n---\n\n'
       .. '::: {#tabs-1 .tabbed .bare tab-active="' .. value .. '"}\nTabs.\n:::\n'
@@ -2617,20 +2595,6 @@ io.stdout:write('# embedded in a render\n')
 --- `resolve_path`, so the page shows whether the internal script stack works in
 --- a real render, and whether a project copy turns the bundled one off.
 do
-  local function quote(text)
-    return "'" .. text:gsub("'", "'\\''") .. "'"
-  end
-
-  local function read(path)
-    local handle = io.open(path, 'r')
-    if not handle then
-      return ''
-    end
-    local text = handle:read('a')
-    handle:close()
-    return text
-  end
-
   pandoc.system.with_temporary_directory('lua-modules-embedded-render', function(tmp)
     local outer = tmp .. '/_extensions/outer'
     local bundled = outer .. '/_extensions/owner/veil'
