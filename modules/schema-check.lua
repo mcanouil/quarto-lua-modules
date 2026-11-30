@@ -246,14 +246,18 @@ function Checker:_report(kind, message)
 end
 
 --- End the render with exit status 1 if the check that just ran reported a
---- strict finding. It exits rather than raises, because Quarto 1 logs an error
---- raised in a filter and still renders the document.
---- @return nil
-function Checker:_settle()
+--- strict finding, and otherwise hand back what the check returns. Each public
+--- check returns through here, so it logs every finding before the one exit.
+--- It exits rather than raises, because Quarto 1 logs an error raised in a
+--- filter and still renders the document.
+--- @param ... any What the check returns
+--- @return any ...
+function Checker:_settle(...)
   if self.failed then
     self.failed = false
     os.exit(1)
   end
+  return ...
 end
 
 --- Report a validator's errors and warnings under one kind's pair of levels.
@@ -329,7 +333,7 @@ end
 --- @return table|nil resolved {provided, merged, defaults}, nil when there is no schema
 function Checker:options(meta)
   if self.options_checked then
-    return deep_copy(self.defaults), self.resolved
+    return self:_settle(deep_copy(self.defaults), self.resolved)
   end
   self.options_checked = true
   -- Kept for `format`, which reads the same document. Quarto merges the options
@@ -343,7 +347,7 @@ function Checker:options(meta)
   -- it returns is not this module's to assume. `call` makes the same allowance
   -- for `shortcodes` one field over.
   if loaded == nil or next(loaded.options or {}) == nil then
-    return deep_copy(self.defaults), self.resolved
+    return self:_settle(deep_copy(self.defaults), self.resolved)
   end
 
   --- @type table<string, any>
@@ -363,7 +367,7 @@ function Checker:options(meta)
   self.defaults = defaults or {}
   self.resolved = { provided = provided, merged = merged, defaults = self.defaults }
 
-  return deep_copy(self.defaults), self.resolved
+  return self:_settle(deep_copy(self.defaults), self.resolved)
 end
 
 --- Read what one option resolves to, after `options` has run.
@@ -385,17 +389,17 @@ function Checker:option(key)
   if type(key) ~= 'string' then
     self:_report('misuse', string.format(
       'schema-check: the key given to `option` must be a string, got %s', type(key)))
-    return nil
+    return self:_settle(nil)
   end
   if not self.options_checked then
     self:_report('misuse', string.format(
       'schema-check: `option("%s")` was called before `options`', key))
-    return nil
+    return self:_settle(nil)
   end
   if self.resolved == nil then
-    return nil
+    return self:_settle(nil)
   end
-  return self.resolved.merged[key]
+  return self:_settle(self.resolved.merged[key])
 end
 
 --- Check a table of attributes against one named group of the `attributes`
@@ -428,17 +432,17 @@ function Checker:attributes(attributes, group)
   if group ~= nil and type(group) ~= 'string' then
     self:_report('misuse', string.format(
       'schema-check: the group given to `attributes` must be a string, got %s', type(group)))
-    return nil
+    return self:_settle(nil)
   end
 
   attributes = attributes or {}
 
   if not self.has_attributes then
-    return attributes
+    return self:_settle(attributes)
   end
 
   if not self:_provides('validate_attributes') then
-    return attributes
+    return self:_settle(attributes)
   end
 
   --- @type table<string, any>
@@ -453,7 +457,7 @@ function Checker:attributes(attributes, group)
     self:_report_findings('attribute', errors, warnings)
     resolved = merged
   end
-  return resolved
+  return self:_settle(resolved)
 end
 
 --- Check one element's attributes against every group of the `attributes`
@@ -474,23 +478,23 @@ function Checker:element(el)
   if type(el) ~= 'table' and type(el) ~= 'userdata' then
     self:_report('misuse', string.format(
       'schema-check: `element` needs a Pandoc element, got %s', type(el)))
-    return nil
+    return self:_settle(nil)
   end
 
   --- @type table<string, any>
   local attributes = el.attributes or {}
 
   if not self.has_attributes then
-    return attributes
+    return self:_settle(attributes)
   end
   if not self:_provides('validate_element') then
-    return attributes
+    return self:_settle(attributes)
   end
 
   local _, errors, warnings, merged =
     self.validator.validate_element(el.t, el.classes, el.identifier, attributes, self.schema)
   self:_report_findings('attribute', errors, warnings)
-  return merged
+  return self:_settle(merged)
 end
 
 --- Check one code cell's comment-pipe options against the `cells` section, and
@@ -514,7 +518,7 @@ function Checker:cells(options, language)
   if type(language) ~= 'string' then
     self:_report('misuse', string.format(
       'schema-check: the language given to `cells` must be a string, got %s', type(language)))
-    return nil
+    return self:_settle(nil)
   end
 
   options = options or {}
@@ -522,16 +526,16 @@ function Checker:cells(options, language)
   --- @type table|nil
   local loaded = self.schema
   if loaded == nil or next(loaded.cells or {}) == nil then
-    return options
+    return self:_settle(options)
   end
   if not self:_provides('validate_cells') then
-    return options
+    return self:_settle(options)
   end
 
   local _, errors, warnings, merged =
     self.validator.validate_cells(options, language, loaded)
   self:_report_findings('cell', errors, warnings)
-  return merged
+  return self:_settle(merged)
 end
 
 --- Check one output format's options against the `formats` section, and return
@@ -553,24 +557,24 @@ function Checker:format(name)
   if type(name) ~= 'string' then
     self:_report('misuse', string.format(
       'schema-check: the name given to `format` must be a string, got %s', type(name)))
-    return nil
+    return self:_settle(nil)
   end
   if not self.options_checked then
     self:_report('misuse', string.format(
       'schema-check: `format("%s")` was called before `options`', name))
-    return nil
+    return self:_settle(nil)
   end
   if self.formats[name] ~= nil then
-    return self.formats[name]
+    return self:_settle(self.formats[name])
   end
 
   --- @type table|nil
   local loaded = self.schema
   if loaded == nil or next(loaded.formats or {}) == nil then
-    return nil
+    return self:_settle(nil)
   end
   if not self:_provides('validate_format') then
-    return nil
+    return self:_settle(nil)
   end
 
   local _, errors, warnings, merged =
@@ -578,7 +582,7 @@ function Checker:format(name)
   self:_report_findings('format', errors, warnings)
 
   self.formats[name] = merged
-  return merged
+  return self:_settle(merged)
 end
 
 --- Check one shortcode call against its entry in the schema.
@@ -596,11 +600,11 @@ end
 function Checker:call(name, args, kwargs)
   --- @type table|nil
   local loaded = self.schema
-  if loaded == nil then return true end
+  if loaded == nil then return self:_settle(true) end
 
   --- @type table|nil
   local entry = loaded.shortcodes and loaded.shortcodes[name]
-  if entry == nil then return true end
+  if entry == nil then return self:_settle(true) end
 
   args = args or {}
   kwargs = kwargs or {}
@@ -647,24 +651,13 @@ function Checker:call(name, args, kwargs)
       self:_report('missing_argument', string.format(
         'The "%s" shortcode needs its "%s" argument.%s', name, argument.name, advice))
     end
-    return false
+    return self:_settle(false)
   end
 
   for _, message in ipairs(errors) do
     self:_report('call_error', message)
   end
-  return true
-end
-
--- Each public check reports every finding it makes, then ends a strict render
--- once, so one render shows every error of the check that failed.
-for _, name in ipairs({ 'options', 'option', 'attributes', 'element', 'cells', 'format', 'call' }) do
-  local check = Checker[name]
-  Checker[name] = function(self, ...)
-    local results = table.pack(check(self, ...))
-    self:_settle()
-    return table.unpack(results, 1, results.n)
-  end
+  return self:_settle(true)
 end
 
 -- ============================================================================
@@ -719,7 +712,7 @@ function M.new(validator, extension_name, schema_path)
     checker.schema = loaded
     -- The validator is injected from an independent source, so the shape of
     -- what it returns is not this module's to assume.
-    checker.has_attributes = next(loaded.attributes or {}) ~= nil
+    checker.has_attributes = loaded ~= nil and next(loaded.attributes or {}) ~= nil
   end
   checker:_settle()
 

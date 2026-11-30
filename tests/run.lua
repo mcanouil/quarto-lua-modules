@@ -1909,6 +1909,20 @@ do
     return checker
   end
 
+  do
+    install_stubs()
+    local ok, checker = pcall(check_mod.new, stub_validator({}), 'demo')
+    check(ok, 'a validator that returns no schema and no error does not raise',
+      not ok and tostring(checker) or nil)
+    if ok then
+      local attributes = { size = '3' }
+      check(checker:element({ t = 'Div', classes = {}, identifier = '', attributes = attributes })
+        == attributes,
+        'without a schema `element` hands the attributes back', 'a different table')
+    end
+    equal(#recorded, 0, 'a validator that returns no schema and no error reports nothing')
+  end
+
   --- Run `fn`, and return the status of every `os.exit` call it makes.
   local function exit_codes(fn)
     local codes = {}
