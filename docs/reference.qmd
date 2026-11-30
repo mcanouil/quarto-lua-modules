@@ -201,7 +201,8 @@ The validator is passed to the module as an argument, not loaded by it.
 An extension can then vendor the schema validator from one source and this module from another.
 The validator must provide `load_schema`, `validate`, `validate_shortcode`, `extract_meta_options`, `validate_attributes`, `validate_format`, `validate_cells`, and `validate_element`.
 `validate_cells` needs Quarto Wizard schema 2.3.0 or newer, and `validate_element` needs Quarto Wizard schema 2.5.0 or newer.
-If the validator does not provide one of these two functions, the checker reports it once and does not check that section.
+If the validator does not provide `validate_attributes`, `validate_format`, `validate_cells`, or `validate_element`, the checker reports it once and does not check that section.
+If the validator does not provide one of the other functions, the checker raises an error.
 
 | Function | Returns | What it does |
 | --- | --- | --- |
