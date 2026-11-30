@@ -64,7 +64,9 @@ local str = load_sibling('string.lua')
 --- severity is decided, so a later change to what an extension must correct is
 --- a change to this table and nothing else.
 ---
---- The current policy reports and never stops a render. A finding is a warning,
+--- These are the levels authors see, and outside strict mode no finding stops
+--- a render. Strict mode ends the render on every kind in `STRICT_KINDS`,
+--- whatever its level here. A finding is a warning,
 --- with two exceptions. An unreadable schema is an error, because no check runs
 --- after it. A missing required argument is an error, because the shortcode
 --- renders nothing without it, which is the one finding that changes the
@@ -226,8 +228,8 @@ Checker.__index = Checker
 --- rather than reporting the finding at a level nobody chose. It is reported
 --- rather than raised, because a fault here must not remove a document.
 ---
---- In strict mode, a kind in `STRICT_KINDS` is logged as an error and then ends
---- the render with exit status 1. It exits rather than raises, because Quarto 1
+--- In strict mode, a kind in `STRICT_KINDS`, or a kind with no severity, is
+--- logged as an error and then ends the render with exit status 1. It exits rather than raises, because Quarto 1
 --- logs an error raised in a filter and still renders the document.
 --- @param kind string A key of `SEVERITY`
 --- @param message string The message to report
@@ -238,6 +240,9 @@ function Checker:_report(kind, message)
   if level == nil then
     log.log_error(self.extension, string.format(
       'schema-check has no severity for "%s": %s', tostring(kind), message))
+    if self.strict then
+      os.exit(1)
+    end
     return
   end
   if self.strict and STRICT_KINDS[kind] then

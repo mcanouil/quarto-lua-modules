@@ -2060,6 +2060,13 @@ do
 
   do
     install_stubs()
+    local checker = strict_checker('1', { schema = schema_with({}) })
+    equal(#exit_codes(function() checker:_report('not-a-kind', 'a finding') end), 1,
+      'strict: a kind with no severity ends the render')
+  end
+
+  do
+    install_stubs()
     local codes = exit_codes(function()
       strict_checker('1', { err = 'Could not open schema file: _schema.yml' })
     end)
