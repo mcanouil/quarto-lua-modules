@@ -1909,6 +1909,17 @@ do
     return checker
   end
 
+  --- Run `fn`, and return the status of every `os.exit` call it makes.
+  local function exit_codes(fn)
+    local codes = {}
+    local counting_exit = os.exit
+    os.exit = function(code) codes[#codes + 1] = code end
+    local ok, err = pcall(fn)
+    os.exit = counting_exit
+    assert(ok, err)
+    return codes
+  end
+
   --- An element as a filter receives it, with the four fields `element` reads.
   local function element_of(t, classes, identifier, attributes)
     return { t = t, classes = classes, identifier = identifier, attributes = attributes }
@@ -1967,19 +1978,24 @@ do
       schema = { options = {}, shortcodes = {}, attributes = { _any = {} } },
     })
     validator.validate_element = nil
-    local checker = strict_checker('1', validator)
+    local checker = check_mod.new(validator, 'demo')
     local attributes = { size = '3' }
-    local exits_before = exits
     local ok, resolved = pcall(checker.element, checker, element_of('Div', {}, '', attributes))
-    check(ok, 'element: an old validator does not raise, even in strict mode',
-      not ok and tostring(resolved) or nil)
+    check(ok, 'element: an old validator does not raise', not ok and tostring(resolved) or nil)
     check(ok and resolved == attributes, 'element: an old validator hands the attributes back',
       'a different table')
-    local again_ok = pcall(checker.element, checker, element_of('Span', {}, '', {}))
-    check(again_ok, 'element: an old validator does not raise on a second element')
-    equal(exits, exits_before, 'element: an old validator does not end the render in strict mode')
+    checker:element(element_of('Span', {}, '', {}))
     equal(#recorded, 1, 'element: an old validator is reported once')
     equal(recorded[1] and recorded[1].level, 'error', 'element: an old validator is an error')
+
+    install_stubs()
+    validator = stub_validator({
+      schema = { options = {}, shortcodes = {}, attributes = { _any = {} } },
+    })
+    validator.validate_element = nil
+    checker = strict_checker('1', validator)
+    equal(#exit_codes(function() checker:element(element_of('Div', {}, '', {})) end), 1,
+      'element: an old validator ends a strict render')
   end
 
   do
@@ -2017,23 +2033,18 @@ do
     equal(bare:call('iconify', {}, {}), true, 'call: returns true without a schema')
   end
 
-  --- Run `fn`, and return the status of every `os.exit` call it makes.
-  local function exit_codes(fn)
-    local codes = {}
-    local counting_exit = os.exit
-    os.exit = function(code) codes[#codes + 1] = code end
-    local ok, err = pcall(fn)
-    os.exit = counting_exit
-    assert(ok, err)
-    return codes
+  --- Report `kind` on `checker`, then settle the check as a public method does.
+  local function report_and_settle(checker, kind, message)
+    return exit_codes(function()
+      checker:_report(kind, message or 'a finding')
+      checker:_settle()
+    end)
   end
 
   do
     install_stubs()
     local checker = strict_checker('1', { schema = schema_with({}) })
-    local codes = exit_codes(function()
-      checker:_report('attribute_error', 'size: expected integer, got x.')
-    end)
+    local codes = report_and_settle(checker, 'attribute_error', 'size: expected integer, got x.')
     equal(#codes, 1, 'strict: an error kind ends the render')
     equal(codes[1], 1, 'strict: the render ends with exit status 1')
     equal(#recorded, 1, 'strict: the finding is logged once')
@@ -2042,9 +2053,8 @@ do
     equal(recorded[1] and recorded[1].level, 'error',
       'strict: an error kind is logged as an error, whatever its level for authors')
     for _, kind in ipairs({ 'schema', 'misuse', 'missing_argument', 'option_error', 'call_error',
-      'format_error', 'cell_error' }) do
-      equal(#exit_codes(function() checker:_report(kind, 'a finding') end), 1,
-        'strict: ' .. kind .. ' ends the render')
+      'format_error', 'cell_error', 'outdated_validator', 'not-a-kind' }) do
+      equal(#report_and_settle(checker, kind), 1, 'strict: ' .. kind .. ' ends the render')
     end
   end
 
@@ -2052,17 +2062,26 @@ do
     install_stubs()
     local checker = strict_checker('1', { schema = schema_with({}) })
     for _, kind in ipairs({ 'option_warning', 'call_warning', 'attribute_warning',
-      'format_warning', 'cell_warning', 'outdated_validator' }) do
-      equal(#exit_codes(function() checker:_report(kind, 'a finding') end), 0,
-        'strict: ' .. kind .. ' never ends the render')
+      'format_warning', 'cell_warning' }) do
+      equal(#report_and_settle(checker, kind), 0, 'strict: ' .. kind .. ' never ends the render')
     end
   end
 
   do
     install_stubs()
-    local checker = strict_checker('1', { schema = schema_with({}) })
-    equal(#exit_codes(function() checker:_report('not-a-kind', 'a finding') end), 1,
-      'strict: a kind with no severity ends the render')
+    local checker = strict_checker('1', {
+      schema = { options = {}, shortcodes = {}, attributes = { _any = {} } },
+      element = {
+        errors = { 'size: expected integer, got x.', 'mode: must be one of: a, b, got z.' },
+      },
+    })
+    local codes = exit_codes(function()
+      checker:element(element_of('Div', {}, '', { size = 'x', mode = 'z' }))
+    end)
+    equal(#recorded, 2, 'strict: every error of one check is logged')
+    equal(#codes, 1, 'strict: one check that finds two errors ends the render once')
+    equal(#exit_codes(function() checker:element(element_of('Span', {}, '', {})) end), 1,
+      'strict: the next check that finds an error ends the render again')
   end
 
   do
@@ -2079,13 +2098,12 @@ do
     for _, value in ipairs({ 'true', '0', '' }) do
       install_stubs()
       local checker = strict_checker(value, { schema = schema_with({}) })
-      equal(#exit_codes(function() checker:_report('option_error', 'a finding') end), 0,
+      equal(#report_and_settle(checker, 'option_error'), 0,
         'strict: off unless the variable is exactly 1 (' .. value .. ')')
     end
     install_stubs()
     local checker = strict_checker(nil, { schema = schema_with({}) })
-    equal(#exit_codes(function() checker:_report('option_error', 'a finding') end), 0,
-      'strict: off when the variable is unset')
+    equal(#report_and_settle(checker, 'option_error'), 0, 'strict: off when the variable is unset')
   end
 
   do
@@ -2113,6 +2131,15 @@ do
       .. '::: {#tabs-1 .tabbed .bare tab-active="' .. value .. '"}\nTabs.\n:::\n'
   end
 
+  -- The fixture vendors the validator release that `vendor.sh --declare`
+  -- pins, so the two cannot drift apart.
+  local catalogue = read(here .. 'scripts/sources.list'):match('\nsource quarto%-wizard %S+ %S+ (%S+)')
+  local manifest = read(here .. 'tests/fixtures/element-check/_extensions/element-check/_dependencies.yml')
+  local vendored = manifest:match('quarto%-wizard:.-version: "([^"]+)"')
+  check(catalogue ~= nil and vendored == catalogue,
+    'the element-check fixture vendors the validator release the catalogue pins',
+    string.format('catalogue %s, fixture %s', tostring(catalogue), tostring(vendored)))
+
   pandoc.system.with_temporary_directory('schema-check-both', function(tmp)
     local extension = tmp .. '/_extensions/element-check'
     assert(os.execute('cp -R ' .. quote(here .. 'tests/fixtures/element-check/_extensions') .. ' '
@@ -2135,19 +2162,16 @@ do
           return ok == true, read(log)
         end
 
-        local ok, log = render('valid', false)
+        local ok, log = render('valid', true)
         local got = read(tmp .. '/valid.html'):match('ELEMENT%[(.-)%]')
         equal(got, 'tab-active=number:2|kind=string:div|shared=boolean:false',
           engine_name .. ' resolves an element by class, type and `_any`')
-        check(ok, engine_name .. ' renders a valid element', log:sub(-400))
+        check(ok, engine_name .. ' renders a valid element in strict mode', log:sub(-400))
 
         ok, log = render('invalid', false)
         check(ok, engine_name .. ' renders an invalid element outside strict mode', log:sub(-400))
         check(log:find('tab-active', 1, true) ~= nil,
           engine_name .. ' reports an invalid element attribute', log:sub(-400))
-
-        ok, log = render('valid', true)
-        check(ok, engine_name .. ' renders a valid element in strict mode', log:sub(-400))
 
         ok, log = render('invalid', true)
         check(not ok, engine_name .. ' fails an invalid element in strict mode', log:sub(-400))
@@ -2159,7 +2183,6 @@ do
     end
   end)
 end
-
 
 io.stdout:write('# html\n')
 

@@ -228,7 +228,7 @@ local defaults, resolved = checker:options(meta)
 
 ### Strict mode
 
-Strict mode stops the render at the first finding of an error kind.
+Strict mode stops the render when a check finds an error.
 Use it in the continuous integration (CI) of the extension's own repository only.
 Authors must not set it.
 
@@ -242,10 +242,11 @@ In strict mode, these findings stop the render with exit status 1:
 - A fault in the calls that the extension makes to the checker.
 - A missing required shortcode argument.
 - An error about a document option, a shortcode call, an element attribute, an output format, or a code cell.
+- A validator that does not provide `validate_element`, `validate_attributes`, `validate_format`, or `validate_cells`.
 
-The checker logs the finding as an error before the render stops.
+The checker logs each of these findings as an error.
+It stops the render after the check that found them, such as one `element` or one `call`, so the log shows every error of that check.
 Warnings never stop the render.
-A validator that does not provide `validate_element`, `validate_attributes`, `validate_format`, or `validate_cells` does not stop the render either.
 
 ## string.lua
 
