@@ -16,8 +16,9 @@
 # before any pre-render script runs, so the sync is a separate step, run before
 # the render rather than during it.
 #
-# assets/social/og-image.png is ignored by Git as well, but it is a cache rather
-# than a transient, so post-render.sh leaves it in place. It is GitHub's own
+# assets/social/og-image.png is ignored by Git as well, unless a card is
+# committed there, and then nothing here touches it. Otherwise it is a cache
+# rather than a transient, so post-render.sh leaves it in place. It is GitHub's own
 # preview card for this repository, which the endpoint serves for public
 # repositories only: for anything else it answers 200 with a generic Octocat
 # placeholder rather than an error, so the card is checked as well as fetched.
@@ -181,6 +182,20 @@ card_height() {
 	od -An -tx1 -j20 -N4 "$1" 2>/dev/null | tr -d ' \n'
 }
 
+# A card that exists and that Git does not ignore is a committed one, put there
+# by the scaffold from a collection of cards, and is never fetched over or
+# replaced. A fetched cache is ignored by Git, which is what tells the two
+# apart. `check-ignore -q` exits 1 for a path that is not ignored and 0 for one
+# that is. Any other status means there is no work tree to ask, as in a source
+# archive; a card that exists is then kept, so it is never fetched over.
+# The same rule as resolve_social_card in the scaffold's scaffold-docs.sh.
+card_is_committed() {
+	[[ -f "${CARD_PATH}" ]] || return 1
+	local status=0
+	git -C "${DOCS_DIR}" check-ignore -q "${CARD_REL}" 2>/dev/null || status=$?
+	[[ "${status}" -ne 0 ]]
+}
+
 # Shared triage for a render with no real card to show. Anything already cached
 # is better than nothing, a publishing render must not go ahead without one, and
 # a local render or a pull request check is not worth failing.
@@ -212,6 +227,8 @@ card_unavailable() {
 # under pipefail the SIGPIPE that sed then gets would read as no match.
 if ! grep -qF "${CARD_REL}" < <(sed 's/#.*//' "${DOCS_DIR}/_quarto.yml"); then
 	printf '[pre-render] _quarto.yml does not use %s; not fetching the social card\n' "${CARD_REL}"
+elif card_is_committed; then
+	printf '[pre-render] Using the committed social card %s; not fetching\n' "${CARD_REL}"
 elif [[ -n "$(find "${CARD_PATH}" -mtime -1 2>/dev/null)" ]]; then
 	printf '[pre-render] Social card cached under a day ago; not refetching\n'
 elif ! curl -fsSL --max-time 20 --retry 3 --retry-delay 2 --retry-max-time 60 --create-dirs \

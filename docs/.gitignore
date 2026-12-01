@@ -6,10 +6,6 @@
 # changelog.qmd from CHANGELOG.md.
 /changelog.qmd
 
-# Cached by _scripts/pre-render.sh from GitHub's own preview card for this
-# repository, and kept between renders. See assets/social/README.md.
-/assets/social/og-image.png
-
 # Written by _scripts/pre-render.sh from CITATION.cff, and removed by post-render.sh.
 /_atelier-version.yml
 
