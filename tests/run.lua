@@ -172,8 +172,11 @@ do
     end
     local str = package.loaded[vendor .. '/string']
     local html = dofile(vendor .. '/html.lua')
-    check(type(str) == 'table' and str == package.loaded[vendor .. '/string'],
-      'siblings loaded from a path with a dot share one instance', tostring(str))
+    -- No searcher of this runner resolves the dotted path, so `require` only
+    -- answers through the key that `load_sibling` keeps.
+    local ok_require, required = pcall(require, vendor .. '/string')
+    check(type(str) == 'table' and ok_require and required == str,
+      'a consumer that requires a sibling from a path with a dot gets the same instance', tostring(required))
     local ok, header = pcall(html.raw_header, 2, 'T', 'a&b')
     check(ok and header:find('a&amp;b', 1, true) ~= nil, 'a sibling loaded from a path with a dot is the module, not the standard library', header)
   end)
