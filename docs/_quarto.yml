@@ -49,10 +49,10 @@ website:
   # assets/social/README.md.
   open-graph:
     image: assets/social/og-image.png
-    image-alt: "Social card for quarto-lua-modules: the name over the line 'Share Lua modules for colours, paths, metadata and schema checks.', with the type library under a thin line."
+    image-alt: "Social card for quarto-lua-modules: the name over the line 'A library of Lua modules that Quarto extensions can vendor for common tasks.', with the type library under a thin line."
   twitter-card:
     image: assets/social/og-image.png
-    image-alt: "Social card for quarto-lua-modules: the name over the line 'Share Lua modules for colours, paths, metadata and schema checks.', with the type library under a thin line."
+    image-alt: "Social card for quarto-lua-modules: the name over the line 'A library of Lua modules that Quarto extensions can vendor for common tasks.', with the type library under a thin line."
   page-navigation: true
   # atelier defaults search to an overlay button in the navbar. With no navbar
   # the search belongs in the sidebar, as a field rather than a button.
