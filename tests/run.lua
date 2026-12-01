@@ -15,10 +15,10 @@
 local here = assert(arg[0]:match('(.*)tests/run%.lua$'),
   'run from the repository root: quarto pandoc lua tests/run.lua')
 
---- The modules load their siblings by building an absolute path and passing it
---- to `require` (see `load_sibling` in `pandoc-helpers.lua`). A Quarto filter's
---- `package.path` accepts that; a bare `?.lua` reproduces it here, so the tests
---- exercise the same resolution consumers get rather than one of their own.
+--- The modules keep each sibling under the key that `require` uses for its
+--- path without `.lua` (see `load_sibling` in `pandoc-helpers.lua`). A bare
+--- `?.lua` lets the tests `require` that same key, as a consumer does, so the
+--- tests and the siblings hold the same instances.
 package.path = table.concat({ '?.lua', package.path }, ';')
 
 --- Loaded the way a consumer loads it. The path is what `load_sibling` builds,
@@ -151,6 +151,35 @@ end
 if failed > 0 then
   io.stdout:write('\n# stopped: a module failed its load check, so the sections that use it cannot run\n')
   finish()
+end
+
+io.stdout:write('# loading from a path with a dot\n')
+
+--- Outside a Quarto filter, `require` reads every dot of a module name as a
+--- directory separator, so a module loaded from a path such as
+--- `.worktrees/...` cannot reach its siblings through `require`. This runner
+--- has no Quarto searcher for absolute paths, so it shows the case. Each module that loads a sibling is loaded with
+--- `dofile` from such a path, as an extension that cannot `require` it does.
+do
+  pandoc.system.with_temporary_directory('lua-modules', function(tmp)
+    local vendor = tmp .. '/.hidden/v1.2/_vendor/quarto-lua-modules'
+    pandoc.system.make_directory(vendor, true)
+    assert(os.execute('cp ' .. quote(here .. 'modules') .. '/*.lua ' .. quote(vendor)),
+      'cannot copy the modules into ' .. vendor)
+    for _, name in ipairs(names) do
+      local ok, loaded = pcall(dofile, vendor .. '/' .. name .. '.lua')
+      check(ok and type(loaded) == 'table', name .. ' loads its siblings from a path with a dot', loaded)
+    end
+    local str = package.loaded[vendor .. '/string']
+    local html = dofile(vendor .. '/html.lua')
+    -- No searcher of this runner resolves the dotted path, so `require` only
+    -- answers through the key that `load_sibling` keeps.
+    local ok_require, required = pcall(require, vendor .. '/string')
+    check(type(str) == 'table' and ok_require and required == str,
+      'a consumer that requires a sibling from a path with a dot gets the same instance', tostring(required))
+    local ok, header = pcall(html.raw_header, 2, 'T', 'a&b')
+    check(ok and header:find('a&amp;b', 1, true) ~= nil, 'a sibling loaded from a path with a dot is the module, not the standard library', header)
+  end)
 end
 
 io.stdout:write('# loading from an extension\n')

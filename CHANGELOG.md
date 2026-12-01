@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- fix: A module loads its siblings outside a Quarto filter, such as in a `quarto pandoc lua` test runner, when its path has a dot, such as `.worktrees/` or `../`. A Quarto filter already loaded them.
+
 ## 2.15.0 (2026-12-01)
 
 - feat: Add `Checker:element`, strict mode through `QUARTO_SCHEMA_STRICT`, and a result from `Checker:call`. `Checker:element` needs Quarto Wizard schema 2.5.0, and `vendor.sh --declare` now pins that release.
