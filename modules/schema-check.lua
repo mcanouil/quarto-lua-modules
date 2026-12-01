@@ -50,7 +50,7 @@ local function load_sibling(filename)
   local source = debug.getinfo(1, 'S').source:sub(2)
   local dir = source:match('(.*[/\\])') or ''
   -- `require` reads each dot of a module name as a directory separator, so it
-  -- cannot load from a path such as `.claude/` or `../`. The module is kept
+  -- cannot load from a path such as `.worktrees/` or `../`. The module is kept
   -- under the key that `require` uses, so a consumer that requires it shares
   -- the same instance.
   local key = dir .. name
