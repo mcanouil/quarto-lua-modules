@@ -26,10 +26,6 @@ metadata-files:
 website:
   title: "Lua Modules"
   description: "Shared Lua modules for Quarto extensions: string, metadata, paths, HTML, and schema checks."
-  # No trailing slash: Quarto builds the social image URL by concatenating this
-  # with a leading-slash image path, without normalising.
-  # quarto-dev/quarto-cli#15053 normalises this join. Drop this note once the
-  # minimum Quarto version is the first release after 1.11.6.
   site-url: &site-url https://m.canouil.dev/quarto-lua-modules
   repo-url: https://github.com/mcanouil/quarto-lua-modules
   # The Quarto project root is `docs/`, so without this every edit and issue
