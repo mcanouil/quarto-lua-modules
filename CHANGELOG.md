@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- fix: A module loads its siblings from a path that has a dot, such as `.worktrees/` or `../`, where `require` could not find them.
+- fix: A module loads its siblings outside a Quarto filter, such as in a `quarto pandoc lua` test runner, when its path has a dot, such as `.worktrees/` or `../`. A Quarto filter already loaded them.
 
 ## 2.15.0 (2026-12-01)
 

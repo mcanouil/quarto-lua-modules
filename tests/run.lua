@@ -155,9 +155,10 @@ end
 
 io.stdout:write('# loading from a path with a dot\n')
 
---- `require` reads every dot of a module name as a directory separator, so a
---- module loaded from a path such as `.worktrees/...` cannot reach its
---- siblings through `require`. Each module that loads a sibling is loaded with
+--- Outside a Quarto filter, `require` reads every dot of a module name as a
+--- directory separator, so a module loaded from a path such as
+--- `.worktrees/...` cannot reach its siblings through `require`. This runner
+--- has no Quarto searcher for absolute paths, so it shows the case. Each module that loads a sibling is loaded with
 --- `dofile` from such a path, as an extension that cannot `require` it does.
 do
   pandoc.system.with_temporary_directory('lua-modules', function(tmp)
