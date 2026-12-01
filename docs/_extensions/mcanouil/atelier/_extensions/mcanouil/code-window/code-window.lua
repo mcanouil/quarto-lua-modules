@@ -46,9 +46,7 @@ local ATTRIBUTE_PREFIX = 'code-window-'
 --- could not be read, which is a state this extension renders through rather
 --- than stopping for. Everywhere else _schema.yml decides these seven, so the
 --- values below are a fallback and not a second place to change one of them.
---- The hotfix defaults are a different story, and are still kept by hand in
---- HOTFIX_DEFAULTS: they are nested in the schema and read on their own path,
---- so changing one in _schema.yml alone still changes nothing.
+--- HOTFIX_DEFAULTS, below, is the same kind of fallback for the hot-fixes.
 --- All seven stay listed, because the second case has nothing else to read
 --- from, and an option added to the schema needs an entry here as well or it
 --- has no default at all on a format the extension does not act on.
@@ -74,6 +72,9 @@ local VALID_COLLAPSE = {
   ['open'] = 'open',
 }
 
+--- The hot-fixes the extension reads, with their fallback defaults for the
+--- same two cases as FALLBACK_DEFAULTS. Everywhere else the schema builds the
+--- "hotfix" object from the defaults of its properties, and its value decides.
 local HOTFIX_DEFAULTS = {
   ['code-annotations'] = true,
   ['skylighting'] = true,
@@ -136,6 +137,39 @@ local function stringify_bool(value)
     return value and 'true' or 'false'
   end
   return value
+end
+
+--- Read one hot-fix value: a boolean, or a map with "enabled" and
+--- "quarto-version" keys, where a version at or below the running Quarto
+--- turns the hot-fix off. The value is document metadata or a schema
+--- default, so it may be a Pandoc value or a plain Lua one.
+--- @param entry any The hot-fix value
+--- @return boolean enabled
+local function read_hotfix(entry)
+  local function as_string(value)
+    if type(value) == 'boolean' then
+      return value and 'true' or 'false'
+    end
+    return pandoc.utils.stringify(value)
+  end
+  if pandoc.utils.type(entry) ~= 'table' then
+    return as_string(entry) == 'true'
+  end
+  local enabled = true
+  if entry['enabled'] ~= nil then
+    enabled = as_string(entry['enabled']) == 'true'
+  end
+  local ver = entry['quarto-version']
+  if ver ~= nil then
+    ver = as_string(ver)
+    if ver ~= '' then
+      local ok, threshold = pcall(pandoc.types.Version, ver)
+      if ok and quarto.version >= threshold then
+        enabled = false
+      end
+    end
+  end
+  return enabled
 end
 
 --- Take the attributes an author can write off a block the filter processes,
@@ -343,8 +377,10 @@ local TYPST_COLOUR_HELPERS = [==[
 // the colour keys (border, surface, label, muted) derive from the page fill
 #let _cw-theme-defaults = (
   radius: 8pt,
+  stroke: auto,
   stroke-thickness: 1pt,
   stroke-dash: none,
+  fill: auto,
   title-inset: (x: 1em, y: 0.6em),
   body-inset: 8pt,
   traffic-light-size: 0.85em,
@@ -353,6 +389,8 @@ local TYPST_COLOUR_HELPERS = [==[
 )
 // the inset of a code block: the theme's body-inset inside a window
 #let _cw-body-inset = state("cw-body-inset", _cw-theme-defaults.body-inset)
+// whether a code block sits in a window, where the window draws the only edges
+#let _cw-in-window = state("cw-in-window", false)
 
 // code-window: adaptive colour helpers (derive UI tones from page background)
 #let _cw-page-bg() = {
@@ -490,6 +528,7 @@ local function build_typst_function_def(has_hotfixes, has_own_wrapper)
     thickness: theme.stroke-thickness,
     dash: theme.stroke-dash,
   )
+  let frame-stroke = if theme.stroke == auto { window-stroke } else { theme.stroke }
 
   let filename-label = if filename != none {
     text(
@@ -571,7 +610,7 @@ local function build_typst_function_def(has_hotfixes, has_own_wrapper)
 
   block(
     width: 100%%,
-    stroke: window-stroke,
+    stroke: frame-stroke,
     radius: theme.radius,
     clip: true,
     {
@@ -586,7 +625,8 @@ local function build_typst_function_def(has_hotfixes, has_own_wrapper)
         title-bar,
       )
       // Strip code block chrome so content fills flush against the window body.
-      // set block() provides defaults for Skylighting blocks (explicit fill preserved).
+      // set block() provides defaults for Skylighting blocks (explicit fill preserved);
+      // the Skylighting override reads cw-in-window to drop its own stroke and radius.
       // show raw overrides the document-level raw block styling (fill, radius).
       {
         set block(
@@ -598,7 +638,7 @@ local function build_typst_function_def(has_hotfixes, has_own_wrapper)
           below: 0pt,
         )
         show raw.where(block: true): set block(
-          fill: none,
+          fill: if theme.fill == auto { none } else { theme.fill },
           width: 100%%,
           radius: 0pt,
           stroke: none,
@@ -606,7 +646,9 @@ local function build_typst_function_def(has_hotfixes, has_own_wrapper)
           below: 0pt,
         )
         _cw-body-inset.update(theme.body-inset)
+        _cw-in-window.update(true)
 %s        _cw-body-inset.update(_cw-theme-defaults.body-inset)
+        _cw-in-window.update(false)
       }
     },
   )
@@ -708,14 +750,15 @@ end
 --- Process CodeBlock for HTML/Reveal.js formats.
 --- Explicit-filename blocks are returned for Quarto to wrap; a marker class
 --- is added when a block-level style override is present.
---- Auto-filename blocks are wrapped directly with the style class.
+--- Auto-filename blocks are returned inside the window node Quarto builds for
+--- an explicit filename, so the title bar is in the rendered page.
 --- The block reaches here with its code-window attributes already taken off
 --- by take_block_attributes, so every value below is read from the resolved
 --- table and the block carries none of them onward.
 --- @param block pandoc.CodeBlock Code block element
 --- @param resolved table<string, any> This block's attributes, resolved against the schema
 --- @param auto_label string|nil Label written by the language module, if any
---- @return pandoc.Div|pandoc.CodeBlock Wrapped block or original
+--- @return pandoc.Block DecoratedCodeBlock or original block
 local function process_html(block, resolved, auto_label)
   local overrides = read_window_overrides(block, resolved)
 
@@ -750,7 +793,9 @@ local function process_html(block, resolved, auto_label)
     end
   end
 
-  if explicit_filename and explicit_filename ~= '' then
+  -- Quarto builds a window for any filename attribute, an empty one included,
+  -- so a block that carries one is already inside a window.
+  if explicit_filename ~= nil then
     -- Let Quarto create the .code-with-filename wrapper, and mark the block so
     -- the injected script can promote a block-level override onto that wrapper.
     mark()
@@ -762,23 +807,28 @@ local function process_html(block, resolved, auto_label)
   end
 
   -- Blocks with a language of their own are labelled with its class.
-  -- Set the filename attribute so Quarto creates its own .code-with-filename
-  -- wrapper. This preserves the CodeBlock+OrderedList sibling structure
-  -- needed by Quarto's code-annotations processor.
-  block.attributes['filename'] = auto_label or block.classes[1]
+  -- Quarto turns a filename into its window node while it reads the document,
+  -- before this filter runs, so a filename set here would come too late. The
+  -- filter builds the same node instead. Quarto then renders the title bar as
+  -- for an explicit filename, and its code-annotations processor still finds
+  -- the CodeBlock and the OrderedList side by side. The cw-auto class tells the
+  -- post-render pass which windows hold a derived name. The filename
+  -- attribute stays as well, so the page carries data-filename like a block
+  -- with an explicit name.
+  local label = auto_label or block.classes[1]
+  block.attributes['filename'] = label
   table.insert(block.classes, 'cw-auto')
   mark()
 
-  return block
+  return quarto.DecoratedCodeBlock({ filename = label, code_block = block })
 end
 
 -- ============================================================================
 -- FILTER HANDLERS
 -- ============================================================================
 
---- Generate a JS snippet that builds .code-with-filename wrappers for
---- auto-filename blocks (marked with cw-auto at pre-quarto), applies the
---- configured default style class to all .code-with-filename wrappers,
+--- Generate a JS snippet that applies the configured default style class to
+--- all .code-with-filename wrappers,
 --- promotes block-level cw-style-* / cw-collapse-* marker classes, inserts
 --- a highlighted-lines chip when data-code-window-lines-label is set on the inner
 --- pre, and wraps collapsible windows in a <details> element where the
@@ -791,25 +841,6 @@ local function make_style_js(default_style, default_collapse)
   return string.format([=[
 document.addEventListener("DOMContentLoaded",function(){
   var DEFAULT_COLLAPSE=%s;
-  document.querySelectorAll("pre.cw-auto").forEach(function(pre){
-    var fn=pre.closest("[data-filename]");
-    if(!fn)return;
-    var name=fn.getAttribute("data-filename");
-    if(!name)return;
-    var scaffold=pre.closest(".code-copy-outer-scaffold")||pre.closest(".sourceCode");
-    if(!scaffold)return;
-    var w=document.createElement("div");
-    w.className="code-with-filename code-window-auto";
-    var tb=document.createElement("div");
-    tb.className="code-with-filename-file";
-    var tp=document.createElement("pre");
-    var ts=document.createElement("strong");
-    ts.textContent=name;
-    tp.appendChild(ts);tb.appendChild(tp);
-    scaffold.parentNode.insertBefore(w,scaffold);
-    w.appendChild(tb);w.appendChild(scaffold);
-    pre.classList.remove("cw-auto");
-  });
   function findMarkerSource(el){
     return el.querySelector('pre[class*="cw-style-"],pre[class*="cw-collapse-"],pre[data-code-window-lines-label]')
       ||el.querySelector('[class*="cw-style-"],[class*="cw-collapse-"],[data-code-window-lines-label]');
@@ -928,35 +959,22 @@ function Meta(meta)
       '"skylighting-fix" is deprecated. Use "hotfix: { skylighting: true/false }" instead.')
   end
 
-  -- Parse hotfix options with per-hotfix version-based auto-disable.
-  -- Each hotfix value can be:
-  --   boolean/string: true/false to enable/disable
-  --   map: { enabled: true/false, quarto-version: "x.y.z" }
+  -- Each hot-fix is on or off, and the schema default comes in the same two
+  -- forms as a document value, so both go through read_hotfix.
+  local schema_hotfix = schema_defaults['hotfix']
+  if type(schema_hotfix) ~= 'table' then
+    schema_hotfix = {}
+  end
   local hotfix = {}
-  for key, default in pairs(HOTFIX_DEFAULTS) do
+  for key, fallback in pairs(HOTFIX_DEFAULTS) do
     local entry = hotfix_meta and hotfix_meta[key]
-    if entry ~= nil and pandoc.utils.type(entry) == 'table' then
-      -- Map form: { enabled: bool, quarto-version: "x.y.z" }
-      local enabled = true
-      if entry['enabled'] ~= nil then
-        enabled = pandoc.utils.stringify(entry['enabled']) == 'true'
-      end
-      local ver = entry['quarto-version']
-      if ver then
-        ver = pandoc.utils.stringify(ver)
-        if ver ~= '' then
-          local ok, threshold = pcall(pandoc.types.Version, ver)
-          if ok and quarto.version >= threshold then
-            enabled = false
-          end
-        end
-      end
-      hotfix[key] = enabled
-    elseif entry ~= nil then
-      -- Simple boolean/string form
-      hotfix[key] = pandoc.utils.stringify(entry) == 'true'
+    if entry == nil then
+      entry = schema_hotfix[key]
+    end
+    if entry == nil then
+      hotfix[key] = fallback
     else
-      hotfix[key] = default
+      hotfix[key] = read_hotfix(entry)
     end
   end
 
@@ -1088,7 +1106,9 @@ local function resolve_window_params(block, resolved, auto_label)
   local filename = block.attributes['filename']
   local is_auto = false
 
-  if (not filename or filename == '') and not overrides.no_auto_filename then
+  -- An empty filename is a filename, as on the HTML path: the window keeps
+  -- an empty title rather than taking a derived label.
+  if filename == nil and not overrides.no_auto_filename then
     -- A label asks for a window whatever auto-filename says.
     if auto_label then
       filename = auto_label
@@ -1126,7 +1146,7 @@ local function process_typst_block(block, next_block)
 
   local filename, is_auto, block_style, lines_label =
     resolve_window_params(block, resolved, auto_label)
-  local has_window = filename and filename ~= ''
+  local has_window = filename ~= nil
   local effective_style = block_style or CONFIG.style
 
   -- Resolve annotations if enabled and the code-annotations hot-fix is active.
@@ -1221,7 +1241,7 @@ local function get_decorated_codeblock_filename(div)
   if not custom_id then return nil end
   if not (_quarto and _quarto.ast and _quarto.ast.custom_node_data) then return nil end
   local entry = _quarto.ast.custom_node_data[custom_id]
-  if type(entry) == 'table' and entry.filename and entry.filename ~= '' then
+  if type(entry) == 'table' and type(entry.filename) == 'string' then
     return entry.filename
   end
   return nil
