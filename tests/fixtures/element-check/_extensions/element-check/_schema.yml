@@ -1,0 +1,23 @@
+# Schema for the element-check test fixture.
+
+$schema: https://m.canouil.dev/quarto-wizard/assets/schema/v2/extension-schema.json
+
+classes:
+  tabbed:
+    description: "A tabbed container."
+  bare:
+    description: "A class with no attribute group."
+
+attributes:
+  _any:
+    shared:
+      type: boolean
+      default: false
+  Div:
+    kind:
+      type: string
+      default: "div"
+  tabbed:
+    tab-active:
+      type: integer
+      default: 0

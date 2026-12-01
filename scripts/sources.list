@@ -40,5 +40,5 @@ file quarto-lua-modules paths.lua
 file quarto-lua-modules schema-check.lua
 file quarto-lua-modules string.lua
 
-source quarto-wizard https://github.com/mcanouil/quarto-wizard {origin}/releases/download/{version}/{file} 2.3.4 MIT - schema-v
+source quarto-wizard https://github.com/mcanouil/quarto-wizard {origin}/releases/download/{version}/{file} 2.5.0 MIT - schema-v
 file quarto-wizard schema.lua

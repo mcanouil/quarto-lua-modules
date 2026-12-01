@@ -77,6 +77,22 @@ local function write(path, text)
   handle:close()
 end
 
+--- Read a file, or an empty string when it cannot be opened.
+local function read(path)
+  local handle = io.open(path, 'r')
+  if not handle then
+    return ''
+  end
+  local text = handle:read('a')
+  handle:close()
+  return text
+end
+
+--- Quote a path for the shell.
+local function quote(text)
+  return "'" .. text:gsub("'", "'\\''") .. "'"
+end
+
 --- Every function a module exports, so a new one cannot be added untested
 --- without this list disagreeing with the module.
 local EXPECTED = {
@@ -154,9 +170,6 @@ do
     handle:close()
   end
   check(#with_siblings == 7, 'seven modules load a sibling', table.concat(with_siblings, ', '))
-  local function quote(text)
-    return "'" .. text:gsub("'", "'\\''") .. "'"
-  end
   pandoc.system.with_temporary_directory('lua-modules', function(tmp)
     local project = tmp .. '/with space'
     local vendor = project .. '/_extensions/probe/_vendor/quarto-lua-modules'
@@ -187,16 +200,6 @@ do
     write(project .. '/_extensions/probe/probe.js', '')
     write(project .. '/_quarto.yml', 'project:\n  type: default\n')
     write(project .. '/doc.qmd', '---\ntitle: Probe\nformat: html\n---\n\n{{< probe >}}\n')
-
-    local function read(path)
-      local handle = io.open(path, 'r')
-      if not handle then
-        return ''
-      end
-      local text = handle:read('a')
-      handle:close()
-      return text
-    end
 
     --- The rendered page, and the engine's output for the failure detail.
     local function render(command)
@@ -781,18 +784,6 @@ do
   --- with each engine on the PATH. A filter writes every engine value into the
   --- page, and the check compares them with the expected values and across
   --- the two engines.
-  local function quote(text)
-    return "'" .. text:gsub("'", "'\\''") .. "'"
-  end
-  local function read(path)
-    local handle = io.open(path, 'r')
-    if not handle then
-      return ''
-    end
-    local text = handle:read('a')
-    handle:close()
-    return text
-  end
   local filter = table.concat({
     "local engine = require(quarto.utils.resolve_path('_vendor/engine.lua'):gsub('%.lua$', ''))",
     'function Pandoc(doc)',
@@ -888,6 +879,14 @@ do
 
   local previous_quarto = _G.quarto
   local previous_exit = os.exit
+  local previous_getenv = os.getenv
+
+  -- Strict mode stays off here whatever the shell exports, so only
+  -- `strict_checker` turns it on.
+  os.getenv = function(name)
+    if name == 'QUARTO_SCHEMA_STRICT' then return nil end
+    return previous_getenv(name)
+  end
 
   --- Records an `os.exit` call rather than ending the run, so that a module
   --- which stops a render is a failed check instead of a truncated report.
@@ -989,6 +988,17 @@ do
         end
         return #(declared.errors or {}) == 0, declared.errors or {}, declared.warnings or {},
           declared.merged or {}
+      end,
+      -- `spec.element` holds what the one element check finds and resolves to.
+      validate_element = function(element_type, classes, identifier, attributes, schema)
+        spec.element_calls = spec.element_calls or {}
+        spec.element_calls[#spec.element_calls + 1] = {
+          element_type = element_type, classes = classes, identifier = identifier,
+          attributes = attributes, schema = schema,
+        }
+        local declared = spec.element or {}
+        return #(declared.errors or {}) == 0, declared.errors or {}, declared.warnings or {},
+          declared.merged or attributes, {}
       end,
     }
   end
@@ -1892,13 +1902,323 @@ do
     equal(#recorded, 0, 'a shortcode absent from the schema is not checked')
   end
 
+  --- Build a checker with `QUARTO_SCHEMA_STRICT` set to `value` while it reads it.
+  --- `source` is a validator, or the `spec` of a stub validator.
+  local function strict_checker(value, source)
+    local validator = type(source.load_schema) == 'function' and source or stub_validator(source)
+    local previous_getenv = os.getenv
+    os.getenv = function(name)
+      if name == 'QUARTO_SCHEMA_STRICT' then return value end
+      return previous_getenv(name)
+    end
+    local ok, checker = pcall(check_mod.new, validator, 'demo')
+    os.getenv = previous_getenv
+    assert(ok, checker)
+    return checker
+  end
+
+  do
+    install_stubs()
+    local ok, checker = pcall(check_mod.new, stub_validator({}), 'demo')
+    check(ok, 'a validator that returns no schema and no error does not raise',
+      not ok and tostring(checker) or nil)
+    if ok then
+      local attributes = { size = '3' }
+      check(checker:element({ t = 'Div', classes = {}, identifier = '', attributes = attributes })
+        == attributes,
+        'without a schema `element` hands the attributes back', 'a different table')
+    end
+    equal(#recorded, 0, 'a validator that returns no schema and no error reports nothing')
+  end
+
+  do
+    install_stubs()
+    local ok, checker = pcall(check_mod.new,
+      stub_validator({ schema = { options = {}, shortcodes = {}, attributes = 'Div' } }), 'demo')
+    check(ok, 'an `attributes` section that is not a map does not raise',
+      not ok and tostring(checker) or nil)
+    if ok then
+      local attributes = { size = '3' }
+      check(checker:element({ t = 'Div', classes = {}, identifier = '', attributes = attributes })
+        == attributes, 'an `attributes` section that is not a map checks nothing', 'a different table')
+    end
+  end
+
+  --- Run `fn`, and return the status of every `os.exit` call it makes.
+  local function exit_codes(fn)
+    local codes = {}
+    local counting_exit = os.exit
+    os.exit = function(code) codes[#codes + 1] = code end
+    local ok, err = pcall(fn)
+    os.exit = counting_exit
+    assert(ok, err)
+    return codes
+  end
+
+  --- An element as a filter receives it, with the four fields `element` reads.
+  local function element_of(t, classes, identifier, attributes)
+    return { t = t, classes = classes, identifier = identifier, attributes = attributes }
+  end
+
+  do
+    install_stubs()
+    local spec = { schema = { options = {}, shortcodes = {}, attributes = { _any = {} } } }
+    local checker = check_mod.new(stub_validator(spec), 'demo')
+    local attributes = { ['tab-active'] = '2' }
+    checker:element(element_of('Div', { 'panel-tabset' }, 'tabs-1', attributes))
+    local seen = spec.element_calls and spec.element_calls[1] or {}
+    equal(seen.element_type, 'Div', 'element: passes the element type to the validator')
+    equal(seen.classes and seen.classes[1], 'panel-tabset',
+      'element: passes the classes to the validator')
+    equal(seen.identifier, 'tabs-1', 'element: passes the identifier to the validator')
+    check(seen.attributes == attributes, 'element: passes the attributes to the validator',
+      'a different table')
+    check(seen.schema == spec.schema, 'element: passes the schema to the validator',
+      'a different table')
+  end
+
+  do
+    install_stubs()
+    local merged = { ['tab-active'] = 2, kind = 'div' }
+    local checker = check_mod.new(stub_validator({
+      schema = { options = {}, shortcodes = {}, attributes = { _any = {} } },
+      element = { merged = merged },
+    }), 'demo')
+    local resolved = checker:element(element_of('Div', { 'panel-tabset' }, '', { ['tab-active'] = '2' }))
+    check(resolved == merged, 'element: returns the merged attributes', 'a different table')
+    equal(#recorded, 0, 'element: an element the schema accepts reports nothing')
+  end
+
+  do
+    install_stubs()
+    local checker = check_mod.new(stub_validator({
+      schema = { options = {}, shortcodes = {}, attributes = { _any = {} } },
+      element = {
+        errors = { 'panel-tabset.tab-active: expected integer, got x.' },
+        warnings = { 'panel-tabset.mode: is deprecated.' },
+      },
+    }), 'demo')
+    checker:element(element_of('Div', { 'panel-tabset' }, '', { ['tab-active'] = 'x' }))
+    equal(#recorded, 2, 'element: each finding is reported once')
+    equal(recorded[1] and recorded[1].message,
+      '[demo] panel-tabset.tab-active: expected integer, got x.',
+      'element: an error is reported unchanged')
+    equal(recorded[1] and recorded[1].level, 'warning',
+      'element: an attribute error is reported at the attribute level')
+  end
+
+  do
+    install_stubs()
+    local validator = stub_validator({
+      schema = { options = {}, shortcodes = {}, attributes = { _any = {} } },
+    })
+    validator.validate_element = nil
+    local checker = check_mod.new(validator, 'demo')
+    local attributes = { size = '3' }
+    local ok, resolved = pcall(checker.element, checker, element_of('Div', {}, '', attributes))
+    check(ok, 'element: an old validator does not raise', not ok and tostring(resolved) or nil)
+    check(ok and resolved == attributes, 'element: an old validator hands the attributes back',
+      'a different table')
+    checker:element(element_of('Span', {}, '', {}))
+    equal(#recorded, 1, 'element: an old validator is reported once')
+    equal(recorded[1] and recorded[1].level, 'error', 'element: an old validator is an error')
+
+    install_stubs()
+    validator = stub_validator({
+      schema = { options = {}, shortcodes = {}, attributes = { _any = {} } },
+    })
+    validator.validate_element = nil
+    checker = strict_checker('1', validator)
+    equal(#exit_codes(function() checker:element(element_of('Div', {}, '', {})) end), 1,
+      'element: an old validator ends a strict render')
+  end
+
+  do
+    install_stubs()
+    local spec = { schema = { options = {}, shortcodes = {} } }
+    local checker = check_mod.new(stub_validator(spec), 'demo')
+    local attributes = { size = '3' }
+    local resolved = checker:element(element_of('Div', { 'other' }, '', attributes))
+    check(resolved == attributes, 'element: no attributes section returns the attributes untouched',
+      'a different table')
+    equal(spec.element_calls, nil, 'element: no attributes section calls no validator')
+    equal(#recorded, 0, 'element: no attributes section reports nothing')
+  end
+
+  do
+    install_stubs()
+    local checker = check_mod.new(stub_validator({ schema = schema_with({}) }), 'demo')
+    local ok, resolved = pcall(checker.element, checker, nil)
+    check(ok, 'element: a missing element does not raise', not ok and tostring(resolved) or nil)
+    equal(resolved, nil, 'element: a missing element resolves nothing')
+    equal(recorded[1] and recorded[1].level, 'error', 'element: a missing element is a misuse')
+  end
+
+  do
+    install_stubs()
+    local checker = check_mod.new(stub_validator({
+      schema = schema_with({}, { iconify = ICONIFY_ENTRY }),
+    }), 'demo')
+    equal(checker:call('iconify', {}, {}), false,
+      'call: returns false when a required argument is missing')
+    equal(checker:call('iconify', { 'fa6-brands:github' }, {}), true, 'call: returns true otherwise')
+    equal(checker:call('elsewhere', {}, {}), true,
+      'call: returns true for a shortcode the schema does not declare')
+    local bare = check_mod.new(stub_validator({ err = 'Could not open schema file: _schema.yml' }), 'demo')
+    equal(bare:call('iconify', {}, {}), true, 'call: returns true without a schema')
+  end
+
+  --- Report `kind` on `checker`, then settle the check as a public method does.
+  local function report_and_settle(checker, kind, message)
+    return exit_codes(function()
+      checker:_report(kind, message or 'a finding')
+      checker:_settle()
+    end)
+  end
+
+  do
+    install_stubs()
+    local checker = strict_checker('1', { schema = schema_with({}) })
+    local codes = report_and_settle(checker, 'attribute_error', 'size: expected integer, got x.')
+    equal(#codes, 1, 'strict: an error kind ends the render')
+    equal(codes[1], 1, 'strict: the render ends with exit status 1')
+    equal(#recorded, 1, 'strict: the finding is logged once')
+    equal(recorded[1] and recorded[1].message, '[demo] size: expected integer, got x.',
+      'strict: the finding is the message')
+    equal(recorded[1] and recorded[1].level, 'error',
+      'strict: an error kind is logged as an error, whatever its level for authors')
+    for _, kind in ipairs({ 'schema', 'misuse', 'missing_argument', 'option_error', 'call_error',
+      'format_error', 'cell_error', 'outdated_validator', 'not-a-kind' }) do
+      equal(#report_and_settle(checker, kind), 1, 'strict: ' .. kind .. ' ends the render')
+    end
+  end
+
+  do
+    install_stubs()
+    local checker = strict_checker('1', { schema = schema_with({}) })
+    for _, kind in ipairs({ 'option_warning', 'call_warning', 'attribute_warning',
+      'format_warning', 'cell_warning' }) do
+      equal(#report_and_settle(checker, kind), 0, 'strict: ' .. kind .. ' never ends the render')
+    end
+  end
+
+  do
+    install_stubs()
+    local checker = strict_checker('1', {
+      schema = { options = {}, shortcodes = {}, attributes = { _any = {} } },
+      element = {
+        errors = { 'size: expected integer, got x.', 'mode: must be one of: a, b, got z.' },
+      },
+    })
+    local codes = exit_codes(function()
+      checker:element(element_of('Div', {}, '', { size = 'x', mode = 'z' }))
+    end)
+    equal(#recorded, 2, 'strict: every error of one check is logged')
+    equal(#codes, 1, 'strict: one check that finds two errors ends the render once')
+    equal(#exit_codes(function() checker:element(element_of('Span', {}, '', {})) end), 1,
+      'strict: the next check that finds an error ends the render again')
+  end
+
+  do
+    install_stubs()
+    local codes = exit_codes(function()
+      strict_checker('1', { err = 'Could not open schema file: _schema.yml' })
+    end)
+    equal(#codes, 1, 'strict: an unreadable schema ends the render')
+    equal(recorded[1] and recorded[1].message, '[demo] Could not open schema file: _schema.yml',
+      'strict: an unreadable schema names the fault')
+  end
+
+  do
+    for _, value in ipairs({ 'true', '0', '' }) do
+      install_stubs()
+      local checker = strict_checker(value, { schema = schema_with({}) })
+      equal(#report_and_settle(checker, 'option_error'), 0,
+        'strict: off unless the variable is exactly 1 (' .. value .. ')')
+    end
+    install_stubs()
+    local checker = strict_checker(nil, { schema = schema_with({}) })
+    equal(#report_and_settle(checker, 'option_error'), 0, 'strict: off when the variable is unset')
+  end
+
+  do
+    install_stubs()
+    local checker = strict_checker('1', { schema = schema_with({}, { iconify = ICONIFY_ENTRY }) })
+    equal(#exit_codes(function() checker:call('iconify', {}, {}) end), 1,
+      'strict: a missing required argument ends the render')
+  end
+
   -- Nothing on any path ends the render.
   equal(exits, 0, 'no path calls `os.exit`')
 
   os.exit = previous_exit
+  os.getenv = previous_getenv
   _G.quarto = previous_quarto
 end
 
+io.stdout:write('# schema-check on both engines\n')
+
+do
+  --- Render the `element-check` fixture with each engine on the PATH. Its filter
+  --- checks every Div with `Checker:element` against the validator the fixture
+  --- vendors, and writes the resolved attributes into the page.
+  local function document(value)
+    return '---\ntitle: Element\nformat: html\nfilters:\n  - element-check\n---\n\n'
+      .. '::: {#tabs-1 .tabbed .bare tab-active="' .. value .. '"}\nTabs.\n:::\n'
+  end
+
+  -- The fixture vendors the validator release that `vendor.sh --declare`
+  -- pins, so the two cannot drift apart.
+  local catalogue = read(here .. 'scripts/sources.list'):match('\nsource quarto%-wizard %S+ %S+ (%S+)')
+  local manifest = read(here .. 'tests/fixtures/element-check/_extensions/element-check/_dependencies.yml')
+  local vendored = manifest:match('quarto%-wizard:.-version: "([^"]+)"')
+  check(catalogue ~= nil and vendored == catalogue,
+    'the element-check fixture vendors the validator release the catalogue pins',
+    string.format('catalogue %s, fixture %s', tostring(catalogue), tostring(vendored)))
+
+  pandoc.system.with_temporary_directory('schema-check-both', function(tmp)
+    local extension = tmp .. '/_extensions/element-check'
+    assert(os.execute('cp -R ' .. quote(here .. 'tests/fixtures/element-check/_extensions') .. ' '
+      .. quote(tmp)), 'cannot copy the element-check fixture into ' .. tmp)
+    pandoc.system.make_directory(extension .. '/_vendor/quarto-lua-modules', true)
+    assert(os.execute('cp ' .. quote(here .. 'modules') .. '/*.lua '
+      .. quote(extension .. '/_vendor/quarto-lua-modules')), 'cannot copy the modules into ' .. extension)
+    write(tmp .. '/valid.qmd', document('2'))
+    write(tmp .. '/invalid.qmd', document('x'))
+
+    for _, engine_name in ipairs({ 'quarto', 'q2' }) do
+      if os.execute(engine_name .. ' --version > /dev/null 2>&1') then
+        --- Render one file, and return whether the render succeeded and its log.
+        local function render(name, strict)
+          local log = tmp .. '/' .. name .. '-' .. engine_name .. (strict and '-strict' or '') .. '.log'
+          local env = strict and 'QUARTO_SCHEMA_STRICT=1 ' or 'QUARTO_SCHEMA_STRICT= '
+          os.remove(tmp .. '/' .. name .. '.html')
+          local ok = os.execute('cd ' .. quote(tmp) .. ' && ' .. env .. engine_name .. ' render '
+            .. name .. '.qmd > ' .. quote(log) .. ' 2>&1')
+          return ok == true, read(log)
+        end
+
+        local ok, log = render('valid', true)
+        local got = read(tmp .. '/valid.html'):match('ELEMENT%[(.-)%]')
+        equal(got, 'tab-active=number:2|kind=string:div|shared=boolean:false',
+          engine_name .. ' resolves an element by class, type and `_any`')
+        check(ok, engine_name .. ' renders a valid element in strict mode', log:sub(-400))
+
+        ok, log = render('invalid', false)
+        check(ok, engine_name .. ' renders an invalid element outside strict mode', log:sub(-400))
+        check(log:find('tab-active', 1, true) ~= nil,
+          engine_name .. ' reports an invalid element attribute', log:sub(-400))
+
+        ok, log = render('invalid', true)
+        check(not ok, engine_name .. ' fails an invalid element in strict mode', log:sub(-400))
+        check(log:find('[element-check]', 1, true) ~= nil and log:find('tab-active', 1, true) ~= nil,
+          engine_name .. ' names the finding when strict mode fails the render', log:sub(-400))
+      else
+        io.stdout:write('skip ', engine_name, ' element checks: ', engine_name, ' is not on the PATH\n')
+      end
+    end
+  end)
+end
 
 io.stdout:write('# html\n')
 
@@ -2341,20 +2661,6 @@ io.stdout:write('# embedded in a render\n')
 --- `resolve_path`, so the page shows whether the internal script stack works in
 --- a real render, and whether a project copy turns the bundled one off.
 do
-  local function quote(text)
-    return "'" .. text:gsub("'", "'\\''") .. "'"
-  end
-
-  local function read(path)
-    local handle = io.open(path, 'r')
-    if not handle then
-      return ''
-    end
-    local text = handle:read('a')
-    handle:close()
-    return text
-  end
-
   pandoc.system.with_temporary_directory('lua-modules-embedded-render', function(tmp)
     local outer = tmp .. '/_extensions/outer'
     local bundled = outer .. '/_extensions/owner/veil'

@@ -194,23 +194,26 @@ It needs `string.lua`.
 
 ## schema-check.lua
 
-Checks a document, a shortcode call, a code cell, and an output format against the extension's `_schema.yml`.
+Checks a document, a shortcode call, an element, a code cell, and an output format against the extension's `_schema.yml`.
 It needs `logging.lua` and `string.lua`.
 
 The validator is passed to the module as an argument, not loaded by it.
 An extension can then vendor the schema validator from one source and this module from another.
-The validator must provide `load_schema`, `validate`, `validate_shortcode`, `extract_meta_options`, `validate_attributes`, `validate_format`, and `validate_cells`.
-The last one needs Quarto Wizard schema 2.3.0 or newer.
+The validator must provide `load_schema`, `validate`, `validate_shortcode`, `extract_meta_options`, `validate_attributes`, `validate_format`, `validate_cells`, and `validate_element`.
+`validate_cells` needs Quarto Wizard schema 2.3.0 or newer, and `validate_element` needs Quarto Wizard schema 2.5.0 or newer.
+If the validator does not provide `validate_attributes`, `validate_format`, `validate_cells`, or `validate_element`, the checker reports it once and does not check that section.
+If the validator does not provide one of the other functions, the checker raises an error.
 
 | Function | Returns | What it does |
 | --- | --- | --- |
 | `new(validator, extension_name, schema_path)` | checker | Reads the schema once, and returns a checker. The schema is `_schema.yml` beside the entry point. Pass `schema_path` when the entry point is in a subdirectory, such as `'../_schema.yml'`. |
 | `checker:options(meta)` | defaults, resolved | Checks the document options. Returns a copy of the schema defaults first. Second, returns `resolved`: `provided` holds what the document set, `merged` holds those values with coercion and defaults applied, and `defaults` holds the schema defaults. `resolved` is `nil` when there is no schema. Only the first call reads `meta`. |
 | `checker:option(key)` | value | Returns what the schema resolves one option to, after `options` has run. |
-| `checker:attributes(attributes, group)` | table | Checks the attributes of one element against the `attributes` section, and returns the resolved values. The element's own group and `_any` both apply. |
+| `checker:element(el)` | table | Checks the attributes of one Pandoc element against the `attributes` section, and returns the resolved values. The groups apply in this order: each class of the element, the identifier prefix, the element type (`el.t`), then `_any`. The first group that declares an attribute decides it. |
+| `checker:attributes(attributes, group)` | table | Checks a table of attributes that is not an element against the `attributes` section, and returns the resolved values. `_any` applies first and the given group applies second. If both groups declare an attribute, the `_any` default decides it and the given group also checks it. `element` applies the class group first, so the resolved value can be different. |
 | `checker:cells(options, language)` | table | Checks the comment-pipe options of a code cell, such as `#\|`, against the `cells` section. The cell language picks the group. |
 | `checker:format(name)` | table | Checks one output format against the `formats` section, after `options` has run. |
-| `checker:call(name, args, kwargs)` | nothing | Checks one shortcode call against the shortcode's entry in the schema, and reports what it finds. The rendered output does not change. |
+| `checker:call(name, args, kwargs)` | `boolean` | Checks one shortcode call against the shortcode's entry in the schema, and reports what it finds. Returns `false` when a required argument is missing, and `true` in all other cases. The checker already reported the missing argument, so the shortcode returns without a second message. |
 
 : Functions of `schema-check.lua`. {.striped .hover tbl-colwidths="[38,20,42]"}
 
@@ -222,6 +225,28 @@ local check = require(quarto.utils.resolve_path('_vendor/quarto-lua-modules/sche
 local checker = check.new(validator, 'iconify')
 local defaults, resolved = checker:options(meta)
 ```
+
+### Strict mode
+
+Strict mode stops the render when a check finds an error.
+Use it in the continuous integration (CI) of the extension's own repository only.
+Authors must not set it.
+
+To turn on strict mode, set the environment variable `QUARTO_SCHEMA_STRICT` to `1`.
+Any other value, or no value, keeps the default behaviour: the checker reports and the render continues.
+The checker reads the variable once, in `new`.
+
+In strict mode, these findings stop the render with exit status 1:
+
+- An unreadable schema.
+- A fault in the calls that the extension makes to the checker.
+- A missing required shortcode argument.
+- An error about a document option, a shortcode call, an element attribute, an output format, or a code cell.
+- A validator that does not provide `validate_element`, `validate_attributes`, `validate_format`, or `validate_cells`.
+
+The checker logs each of these findings as an error.
+It stops the render after the check that found them, such as one `element` or one `call`, so the log shows every error of that check.
+Warnings never stop the render.
 
 ## string.lua
 
