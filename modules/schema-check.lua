@@ -906,6 +906,7 @@ end
 --- extension is off.
 --- Options that are not a table, an `ungated` value that is not a list, or an
 --- entry of `ungated` that is not a string is reported as `misuse` and ignored.
+--- A name that no filter table defines as a handler is reported as `misuse`.
 --- @param checker Checker The checker of the extension
 --- @param filters table[] The filter tables of the entry point, in order
 --- @param options table|nil `{ ungated = string[] }`, the handlers left ungated
@@ -927,6 +928,7 @@ function M.guard(checker, filters, options)
   end
 
   local ungated = read_ungated(checker, options)
+  local matched = {}
   local switch = new_switch(checker)
   -- The handler is called in tail position, so every value it returns, such
   -- as the `false` of a topdown walk, reaches Pandoc.
@@ -956,14 +958,30 @@ function M.guard(checker, filters, options)
     else
       local copy = {}
       for key, value in pairs(filter) do
-        if type(value) == 'function' and not ungated[key] then
-          copy[key] = gate(value)
-        else
+        if type(value) ~= 'function' then
           copy[key] = value
+        elseif ungated[key] then
+          copy[key] = value
+          matched[key] = true
+        else
+          copy[key] = gate(value)
         end
       end
       guarded[#guarded + 1] = copy
     end
+  end
+
+  local unmatched = {}
+  for name in pairs(ungated) do
+    if not matched[name] then
+      unmatched[#unmatched + 1] = name
+    end
+  end
+  table.sort(unmatched)
+  for _, name in ipairs(unmatched) do
+    checker:_report('misuse', 'schema-check: `guard` was given `' .. name
+      .. '` in `ungated`, which no filter table defines as a handler')
+    checker:_settle()
   end
   return guarded
 end

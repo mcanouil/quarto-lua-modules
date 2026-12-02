@@ -1744,6 +1744,22 @@ do
   end
 
   do
+    local checker = switch_checker(false)
+    run_guarded(check_mod.guard(checker, { { Str = to_y } }, { ungated = { 'str' } }))
+    equal(#recorded, 1, 'guard reports an ungated name that matches no handler')
+    local message = recorded[1] and recorded[1].message or ''
+    check(message:find('`str`', 1, true) ~= nil, 'the message names the unmatched handler', message)
+  end
+
+  do
+    run_guarded(check_mod.guard(switch_checker(false), {
+      { Str = to_y },
+      { Meta = function() end },
+    }, { ungated = { 'Meta' } }))
+    equal(#recorded, 0, 'guard accepts an ungated name that only one table defines')
+  end
+
+  do
     local called = false
     local wrapped = check_mod.shortcode(switch_checker(false), function() called = true end)
     local result = wrapped({}, {}, {}, {}, 'inline')
