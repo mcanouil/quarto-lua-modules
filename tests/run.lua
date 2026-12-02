@@ -1481,26 +1481,29 @@ do
   -- its schema declares `enabled` and the document resolves it to `false`.
   -- Every other case answers true, so a missing schema or an undeclared key
   -- never turns an extension off.
-  do
+  local SWITCH = { enabled = { type = 'boolean', default = true } }
+
+  --- Fresh stubs, and a checker whose schema declares `enabled` and whose
+  --- document resolves it to `on`.
+  local function switch_checker(on)
     install_stubs()
-    local checker = check_mod.new(stub_validator({
-      schema = schema_with({ enabled = { type = 'boolean', default = true } }),
-      merged = { enabled = true },
+    return check_mod.new(stub_validator({
+      schema = schema_with(SWITCH),
+      provided = not on and { enabled = false } or nil,
+      merged = { enabled = on },
       defaults = { enabled = true },
     }), 'demo')
+  end
+
+  do
+    local checker = switch_checker(true)
     checker:options({})
     returns('enabled is true by default', true, function() return checker:enabled() end)
     equal(#recorded, 0, 'enabled reports nothing when it can answer')
   end
 
   do
-    install_stubs()
-    local checker = check_mod.new(stub_validator({
-      schema = schema_with({ enabled = { type = 'boolean', default = true } }),
-      provided = { enabled = false },
-      merged = { enabled = false },
-      defaults = { enabled = true },
-    }), 'demo')
+    local checker = switch_checker(false)
     checker:options({})
     returns('enabled follows a resolved false', false, function() return checker:enabled() end)
   end
@@ -1526,12 +1529,7 @@ do
   end
 
   do
-    install_stubs()
-    local checker = check_mod.new(stub_validator({
-      schema = schema_with({ enabled = { type = 'boolean', default = true } }),
-      merged = { enabled = false },
-      defaults = { enabled = true },
-    }), 'demo')
+    local checker = switch_checker(false)
     returns('enabled before options is misuse, and answers true', true,
       function() return checker:enabled() end)
     equal(#recorded, 1, 'enabled before options is reported once')
@@ -1545,7 +1543,6 @@ do
   -- table of its own ahead of the extension's tables, because Pandoc runs
   -- inlines, then blocks, then `Meta` within one table. Each handler after it
   -- runs only when the extension is switched on.
-  local SWITCH = { enabled = { type = 'boolean', default = true } }
 
   --- A document with one `Str "x"`, walked through each table in order, as
   --- Pandoc does with a list of filters.
@@ -1557,74 +1554,74 @@ do
     return pandoc.utils.stringify(doc.blocks)
   end
 
+  --- The text of the document after the guarded filters ran. `guard` is
+  --- called directly, so an error from it fails the run.
+  local function guarded_text(checker, filters)
+    return run_guarded(check_mod.guard(checker, filters))
+  end
+
   local function to_y() return pandoc.Str('y') end
 
   do
-    install_stubs()
-    local checker = check_mod.new(stub_validator({
-      schema = schema_with(SWITCH), merged = { enabled = true }, defaults = { enabled = true },
-    }), 'demo')
-    local ok, guarded = pcall(check_mod.guard, checker, { { Str = to_y } })
-    check(ok, 'guard does not raise', not ok and tostring(guarded) or nil)
-    equal(ok and run_guarded(guarded), 'y', 'guard runs the handlers when enabled')
+    local checker = switch_checker(true)
+    equal(guarded_text(checker, { { Str = to_y } }), 'y', 'guard runs the handlers when enabled')
     equal(#recorded, 0, 'guard reports nothing when enabled')
   end
 
   do
-    install_stubs()
-    local checker = check_mod.new(stub_validator({
-      schema = schema_with(SWITCH), provided = { enabled = false },
-      merged = { enabled = false }, defaults = { enabled = true },
-    }), 'demo')
-    local ok, guarded = pcall(check_mod.guard, checker, { { Str = to_y } })
-    equal(ok and run_guarded(guarded), 'x', 'guard skips the handlers when disabled')
+    local checker = switch_checker(false)
+    equal(guarded_text(checker, { { Str = to_y } }), 'x', 'guard skips the handlers when disabled')
     equal(#recorded, 0, 'guard reports nothing when disabled')
   end
 
   do
-    install_stubs()
-    local checker = check_mod.new(stub_validator({
-      schema = schema_with(SWITCH), merged = { enabled = true }, defaults = { enabled = true },
-    }), 'demo')
-    local ok, guarded = pcall(check_mod.guard, checker, { { traverse = 'topdown', Str = to_y } })
-    equal(ok and #guarded, 2, 'guard adds one table ahead of the extension')
-    equal(ok and guarded[2].traverse, 'topdown', 'guard keeps traverse')
+    local guarded = check_mod.guard(switch_checker(true), { { traverse = 'topdown', Str = to_y } })
+    equal(#guarded, 2, 'guard adds one table ahead of the extension')
+    equal(guarded[2].traverse, 'topdown', 'guard keeps traverse')
+  end
+
+  -- A topdown handler that returns `el, false` stops the walk below it. The
+  -- wrapper must hand both values back, or the handler under it runs.
+  do
+    local inner = false
+    local text = guarded_text(switch_checker(true), { {
+      traverse = 'topdown',
+      Para = function(el) return el, false end,
+      Str = function() inner = true; return pandoc.Str('y') end,
+    } })
+    check(not inner, 'guard keeps the false of a topdown handler')
+    equal(text, 'x', 'guard leaves the element under a stopped walk as it is')
   end
 
   do
-    install_stubs()
-    local checker = check_mod.new(stub_validator({
-      schema = schema_with(SWITCH), merged = { enabled = true }, defaults = { enabled = true },
-    }), 'demo')
-    local ok, guarded = pcall(check_mod.guard, checker, { Str = to_y })
+    local checker = switch_checker(true)
+    local text = guarded_text(checker, { Str = to_y })
     equal(#recorded, 1, 'guard reports a single table')
     equal(recorded[1] and recorded[1].level, 'error', 'a single table is a misuse error')
-    equal(ok and run_guarded(guarded), 'y', 'guard still wraps a single table')
+    equal(text, 'y', 'guard still wraps a single table')
   end
 
   do
-    install_stubs()
-    local checker = check_mod.new(stub_validator({
-      schema = schema_with(SWITCH), merged = { enabled = true }, defaults = { enabled = true },
-    }), 'demo')
+    local checker = switch_checker(true)
+    local guarded = check_mod.guard(checker, 'filters')
+    equal(#recorded, 1, 'guard reports a value that is not a table')
+    equal(recorded[1] and recorded[1].level, 'error', 'a value that is not a table is a misuse error')
+    equal(#guarded, 1, 'guard returns only the options table for a value that is not a table')
+  end
+
+  do
     local seen = false
-    local ok, guarded = pcall(check_mod.guard, checker, {
+    guarded_text(switch_checker(true), {
       { Str = to_y },
       { Meta = function() seen = true end },
     })
-    if ok then run_guarded(guarded) end
     check(seen, 'guard keeps a Meta handler of the extension')
   end
 
   do
-    install_stubs()
-    local checker = check_mod.new(stub_validator({
-      schema = schema_with(SWITCH), provided = { enabled = false },
-      merged = { enabled = false }, defaults = { enabled = true },
-    }), 'demo')
     local called = false
-    local ok, wrapped = pcall(check_mod.shortcode, checker, function() called = true end)
-    local result = ok and wrapped({}, {}, {}, {}, 'inline') or nil
+    local wrapped = check_mod.shortcode(switch_checker(false), function() called = true end)
+    local result = wrapped({}, {}, {}, {}, 'inline')
     check(result ~= nil and #result == 0 and pandoc.utils.type(result) == 'Inlines',
       'shortcode returns empty when disabled', tostring(result))
     check(not called, 'shortcode does not call the handler when disabled')
@@ -1632,13 +1629,9 @@ do
   end
 
   do
-    install_stubs()
-    local checker = check_mod.new(stub_validator({
-      schema = schema_with(SWITCH), merged = { enabled = true }, defaults = { enabled = true },
-    }), 'demo')
     local answer = pandoc.Str('icon')
-    local ok, wrapped = pcall(check_mod.shortcode, checker, function() return answer end)
-    equal(ok and wrapped({}, {}, {}, {}, 'inline'), answer, 'shortcode calls the handler when enabled')
+    local wrapped = check_mod.shortcode(switch_checker(true), function() return answer end)
+    equal(wrapped({}, {}, {}, {}, 'inline'), answer, 'shortcode calls the handler when enabled')
   end
 
   do
@@ -1653,11 +1646,9 @@ do
       extracted = extracted + 1
       return extract(...)
     end
-    local checker = check_mod.new(validator, 'demo')
-    local ok, wrapped = pcall(check_mod.shortcode, checker, function() return pandoc.Str('z') end)
-    if ok then
-      for _ = 1, 3 do wrapped({}, {}, {}, {}, 'inline') end
-    end
+    local wrapped = check_mod.shortcode(check_mod.new(validator, 'demo'),
+      function() return pandoc.Str('z') end)
+    for _ = 1, 3 do wrapped({}, {}, {}, {}, 'inline') end
     equal(extracted, 1, 'shortcode checks options once')
     equal(#recorded, 0, 'shortcode on a disabled page logs nothing across calls')
   end

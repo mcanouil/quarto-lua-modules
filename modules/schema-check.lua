@@ -450,11 +450,9 @@ function Checker:enabled()
     return self:_settle(true)
   end
   -- `resolved` is set only once a schema with options was read, so `options`
-  -- is a table here.
-  if self.resolved == nil or self.schema.options.enabled == nil then
-    return self:_settle(true)
-  end
-  return self:_settle(self.resolved.merged.enabled ~= false)
+  -- is a table when it is read here.
+  return self:_settle(self.resolved == nil or self.schema.options.enabled == nil
+    or self.resolved.merged.enabled ~= false)
 end
 
 --- Check a table of attributes against one named group of the `attributes`
@@ -775,17 +773,27 @@ function M.new(validator, extension_name, schema_path)
   return checker
 end
 
---- Whether a table is one filter table rather than a list of them.
---- A filter table has at least one string key whose value is a function.
---- @param filters table The value an entry point returns
---- @return boolean single
-local function is_filter_table(filters)
-  for key, value in pairs(filters) do
-    if type(key) == 'string' and type(value) == 'function' then
-      return true
+--- Read the switch of an extension once, and share the answer.
+---
+--- The returned function checks the options of `meta` and reads `enabled` on
+--- its first call, then gives the same answer on every later call.
+--- The switch cannot change within a document, and Quarto runs each document
+--- in its own Pandoc process, so the cached answer belongs to one document.
+--- A first call without `meta` reads `enabled` alone, which reports `misuse`
+--- and answers true, as `enabled` does before `options`.
+--- @param checker Checker The checker of the extension
+--- @return fun(meta: table|nil): boolean switch
+local function new_switch(checker)
+  local on = nil
+  return function(meta)
+    if on == nil then
+      if meta ~= nil then
+        checker:options(meta)
+      end
+      on = checker:enabled()
     end
+    return on
   end
-  return false
 end
 
 --- Wrap the filter tables of an entry point so they run only when the
@@ -804,40 +812,49 @@ end
 ---
 --- An entry point that hands over one filter table in place of a list is
 --- reported as `misuse` and treated as a list of one table.
+--- A value that is not a table is reported as `misuse` and treated as an
+--- empty list, so only the options table is returned.
 --- @param checker Checker The checker of the extension
 --- @param filters table[] The filter tables of the entry point, in order
 --- @return table[] guarded The options table, then the wrapped tables
 --- @usage return schema_check.guard(checker, { { Div = Div } })
 function M.guard(checker, filters)
-  if is_filter_table(filters) then
+  if type(filters) ~= 'table' then
+    checker:_report('misuse', 'schema-check: `guard` was given a '
+      .. type(filters) .. ', not a list of filter tables')
+    checker:_settle()
+    filters = {}
+  elseif filters[1] == nil and next(filters) ~= nil then
     checker:_report('misuse',
       'schema-check: `guard` was given one filter table, not a list of filter tables')
     checker:_settle()
     filters = { filters }
   end
 
+  local switch = new_switch(checker)
+  -- The handler is called in tail position, so every value it returns, such
+  -- as the `false` of a topdown walk, reaches Pandoc.
+  local function gate(handler)
+    return function(...)
+      if not switch() then
+        return nil
+      end
+      return handler(...)
+    end
+  end
+
   local guarded = {
     {
       -- Nothing is returned, so Pandoc keeps the metadata as it is.
       Meta = function(meta)
-        checker:options(meta)
+        switch(meta)
       end,
     },
   }
   for _, filter in ipairs(filters) do
     local copy = {}
     for key, value in pairs(filter) do
-      if type(value) == 'function' then
-        local handler = value
-        copy[key] = function(...)
-          if not checker:enabled() then
-            return nil
-          end
-          return handler(...)
-        end
-      else
-        copy[key] = value
-      end
+      copy[key] = type(value) == 'function' and gate(value) or value
     end
     guarded[#guarded + 1] = copy
   end
@@ -847,18 +864,17 @@ end
 --- Wrap a shortcode handler so it returns nothing when the extension is
 --- switched off for the document.
 ---
---- The options are read from the metadata of each call.
---- `options` checks them on the first call only, so a page with many calls
---- reports each finding once.
+--- The options are read from the metadata of the first call only, so a page
+--- with many calls reports each finding once.
 --- A switched off call returns empty inlines and logs nothing.
 --- @param checker Checker The checker of the extension
 --- @param handler function The shortcode handler
 --- @return function wrapped A handler with the same arguments
 --- @usage return { ['iconify'] = schema_check.shortcode(checker, iconify) }
 function M.shortcode(checker, handler)
+  local switch = new_switch(checker)
   return function(args, kwargs, meta, raw_args, context)
-    checker:options(meta)
-    if not checker:enabled() then
+    if not switch(meta) then
       return pandoc.Inlines({})
     end
     return handler(args, kwargs, meta, raw_args, context)
