@@ -103,8 +103,8 @@ local EXPECTED = {
     'parse_sections', 'extract_code_metadata' },
   git = { 'get_repository' },
   embedded = { 'load' },
-  engine = { 'project_repo_url', 'project_site_url', 'project_kind', 'document_dir', 'slide_level',
-    'is_output' },
+  engine = { 'project_repo_url', 'project_site_url', 'project_kind', 'project_metadata', 'document_dir',
+    'slide_level', 'is_output' },
   html = { 'raw_header', 'get_extension_version', 'ensure_html_dependency', 'reset_dependencies' },
   logging = { 'log_error', 'log_warning', 'log_output', 'log_debug' },
   lookup = { 'is_valid_value', 'in_array', 'keyword_to_value', 'size_to_css' },
@@ -713,6 +713,11 @@ do
       function()
         project_values(nil, 'gives the website value and the book kind when both exist', 'https://w', nil, 'book')
       end)
+    with_execute_info('{"format":{"metadata":{"book":{"title":"B","chapters":["a.qmd"]}}}}', function()
+      local got = engine.project_metadata(nil)
+      equal(got.book.title, 'B', '`engine.project_metadata` returns JSON strings as they are')
+      equal(got.book.chapters[1], 'a.qmd', '`engine.project_metadata` returns JSON lists as they are')
+    end)
     with_execute_info('{"format":{"metadata":{"website":{"repo-url":""}}}}', function()
       project_values(nil, 'gives nil for an empty repo-url', nil, nil, 'website')
     end)
@@ -738,6 +743,26 @@ do
       with_version('0.47.0', function()
         project_values(site_meta, 'reads the document metadata for an unknown version',
           'https://r', 'https://s', 'website')
+      end)
+
+      with_version('2.0.50', function()
+        local got, got_reason = engine.project_metadata(pandoc.Meta({ website = {
+          title = pandoc.Inlines('Site'), search = false,
+          navbar = { right = { { href = pandoc.Inlines('#gitlink-widget') } } },
+        } }))
+        equal(got_reason, nil, '`engine.project_metadata` gives no reason on Quarto 2')
+        equal(got.website.title, 'Site', '`engine.project_metadata` stringifies inlines')
+        equal(got.website.search, false, '`engine.project_metadata` keeps a boolean')
+        equal(got.website.navbar.right[1].href, '#gitlink-widget',
+          '`engine.project_metadata` keeps nested lists and maps')
+        equal(got.book, nil, '`engine.project_metadata` gives nil for a missing book')
+        equal(getmetatable(got.website), nil, '`engine.project_metadata` returns plain tables')
+        equal(getmetatable(got.website.navbar.right), nil, '`engine.project_metadata` returns plain lists')
+      end)
+      with_version('1.8.25', function()
+        local got, got_reason = engine.project_metadata(site_meta)
+        equal(got, nil, '`engine.project_metadata` gives nil in Quarto 1 without the variable')
+        equal(got_reason, 'QUARTO_EXECUTE_INFO is unset', '`engine.project_metadata` gives the unset reason')
       end)
     end)
     with_env('', function()

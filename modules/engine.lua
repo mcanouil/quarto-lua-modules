@@ -60,6 +60,26 @@ local function plain_string(value)
   return text
 end
 
+--- Turn a metadata value into plain Lua: text into a string, a list into an
+--- array, a map into a table, without a metatable. Booleans, numbers and
+--- strings are returned as they are.
+--- @param value any A value from the JSON file or from pandoc.Meta
+--- @return any
+local function to_plain(value)
+  local kind = pandoc.utils.type(value)
+  if kind == 'Inlines' or kind == 'Blocks' or kind == 'Inline' or kind == 'Block' then
+    return pandoc.utils.stringify(value)
+  end
+  if type(value) ~= 'table' then
+    return value
+  end
+  local plain = {}
+  for key, item in pairs(value) do
+    plain[key] = to_plain(item)
+  end
+  return plain
+end
+
 --- Tell which major Quarto runs the filter, from `quarto.version`.
 --- Quarto 1 development builds report 99.9.9, so 99 and above is Quarto 1.
 --- @return integer|nil generation 1, 2, or nil when the version is missing or below 1
@@ -162,6 +182,22 @@ function M.project_kind(meta)
     return 'website', nil
   end
   return nil, nil
+end
+
+--- Get the `website` and `book` maps of the project as plain Lua tables.
+--- Text values are strings in Quarto 1 and in Quarto 2, so a caller can
+--- compare them without `pandoc.utils.stringify`.
+--- @param meta table|nil The document metadata, used when Quarto gives no `QUARTO_EXECUTE_INFO`
+--- @return table|nil project `{ website = table|nil, book = table|nil }`, or nil with a reason
+--- @return string|nil reason Why `QUARTO_EXECUTE_INFO` could not be read, as in `metadata.get_project_metadata`,
+---   or 'QUARTO_EXECUTE_INFO is unset' in Quarto 1
+--- @usage local project = engine.project_metadata(doc.meta)
+function M.project_metadata(meta)
+  local website, book, reason = project_maps(meta)
+  if reason ~= nil then
+    return nil, reason
+  end
+  return { website = to_plain(website), book = to_plain(book) }, nil
 end
 
 -- ============================================================================
