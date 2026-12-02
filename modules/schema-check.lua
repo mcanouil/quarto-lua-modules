@@ -858,11 +858,19 @@ end
 --- empty list, so only the options table is returned.
 --- An entry of the list that is not a table is reported as `misuse` and
 --- skipped, and the other entries are still wrapped.
+---
+--- `options.ungated` names handlers, such as `'Meta'`, that run whatever the
+--- switch says, in every table. Use it for setup that stays on when the
+--- extension is off.
+--- Options that are not a table, an `ungated` value that is not a list, or an
+--- entry of `ungated` that is not a string is reported as `misuse` and ignored.
 --- @param checker Checker The checker of the extension
 --- @param filters table[] The filter tables of the entry point, in order
+--- @param options table|nil `{ ungated = string[] }`, the handlers left ungated
 --- @return table[] guarded The options table, then the wrapped tables
 --- @usage return schema_check.guard(checker, { { Div = Div } })
-function M.guard(checker, filters)
+--- @usage return schema_check.guard(checker, { { Meta = Meta, Div = Div } }, { ungated = { 'Meta' } })
+function M.guard(checker, filters, options)
   require_checker(checker, 'guard')
   if type(filters) ~= 'table' then
     checker:_report('misuse', 'schema-check: `guard` was given a '
@@ -874,6 +882,30 @@ function M.guard(checker, filters)
       'schema-check: `guard` was given one filter table, not a list of filter tables')
     checker:_settle()
     filters = { filters }
+  end
+
+  local ungated = {}
+  if options ~= nil and type(options) ~= 'table' then
+    checker:_report('misuse', 'schema-check: `guard` was given options of type '
+      .. type(options) .. ', not a table')
+    checker:_settle()
+  elseif options ~= nil and options.ungated ~= nil then
+    if type(options.ungated) ~= 'table' then
+      checker:_report('misuse', 'schema-check: `guard` was given `ungated` of type '
+        .. type(options.ungated) .. ', not a list of handler names')
+      checker:_settle()
+    else
+      for position, name in ipairs(options.ungated) do
+        if type(name) == 'string' then
+          ungated[name] = true
+        else
+          checker:_report('misuse', string.format(
+            'schema-check: `guard` was given a %s at position %d of `ungated`, not a handler name',
+            type(name), position))
+          checker:_settle()
+        end
+      end
+    end
   end
 
   local switch = new_switch(checker)
@@ -905,7 +937,11 @@ function M.guard(checker, filters)
     else
       local copy = {}
       for key, value in pairs(filter) do
-        copy[key] = type(value) == 'function' and gate(value) or value
+        if type(value) == 'function' and not ungated[key] then
+          copy[key] = gate(value)
+        else
+          copy[key] = value
+        end
       end
       guarded[#guarded + 1] = copy
     end

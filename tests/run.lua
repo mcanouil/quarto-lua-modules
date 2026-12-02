@@ -1694,6 +1694,48 @@ do
     check(seen, 'guard keeps a Meta handler of the extension')
   end
 
+  -- A handler named in `ungated` runs whatever the switch says, for setup
+  -- that stays on when the extension is off.
+  do
+    local seen = false
+    local text = run_guarded(check_mod.guard(switch_checker(false), {
+      { Str = to_y, Meta = function() seen = true end },
+    }, { ungated = { 'Meta' } }))
+    check(seen, 'guard runs an ungated handler when disabled')
+    equal(text, 'x', 'guard still skips the other handlers when disabled')
+    equal(#recorded, 0, 'guard reports nothing for a valid ungated list')
+  end
+
+  do
+    local text = run_guarded(check_mod.guard(switch_checker(true), {
+      { Str = to_y },
+    }, { ungated = { 'Str' } }))
+    equal(text, 'y', 'guard runs an ungated handler when enabled')
+  end
+
+  do
+    local checker = switch_checker(false)
+    local text = run_guarded(check_mod.guard(checker, { { Str = to_y } }, 'Str'))
+    equal(#recorded, 1, 'guard reports options that are not a table')
+    equal(recorded[1] and recorded[1].level, 'error', 'options that are not a table are a misuse error')
+    equal(text, 'x', 'guard gates every handler when the options are not a table')
+  end
+
+  do
+    local checker = switch_checker(false)
+    local text = run_guarded(check_mod.guard(checker, { { Str = to_y } }, { ungated = { 1, 'Str' } }))
+    equal(#recorded, 1, 'guard reports an ungated entry that is not a string')
+    equal(recorded[1] and recorded[1].level, 'error', 'an ungated entry that is not a string is a misuse error')
+    equal(text, 'y', 'guard keeps the valid ungated entries')
+  end
+
+  do
+    local checker = switch_checker(false)
+    local text = run_guarded(check_mod.guard(checker, { { Str = to_y } }, { ungated = 'Str' }))
+    equal(#recorded, 1, 'guard reports an ungated value that is not a list')
+    equal(text, 'x', 'guard gates every handler when ungated is not a list')
+  end
+
   do
     local called = false
     local wrapped = check_mod.shortcode(switch_checker(false), function() called = true end)
