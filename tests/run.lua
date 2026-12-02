@@ -947,7 +947,12 @@ do
         spec.schema_path = path
         return spec.schema, spec.err
       end,
-      extract_meta_options = function() return spec.provided or {} end,
+      -- The arguments are kept so a check can read which block the module
+      -- asked for, which the schema's `optionsKey` decides.
+      extract_meta_options = function(meta, name, options_key)
+        spec.extract_args = { meta, name, options_key }
+        return spec.provided or {}
+      end,
       validate = function(values, _, options)
         -- The module resolves the defaults with a second pass over an empty
         -- table, which the real validator answers with the declared defaults
@@ -1444,6 +1449,96 @@ do
     checker:options({})
     equal(checker:option('enabled'), nil, 'without a schema `option` answers nothing')
     equal(#recorded, 1, 'without a schema `option` reports nothing further')
+  end
+
+  -- Where the options are read from. A schema that names `optionsKey` keeps
+  -- its options under that top-level key rather than under
+  -- `extensions.<name>`, and the validator reads whichever key it is handed.
+  do
+    install_stubs()
+    local schema = schema_with({ enabled = { type = 'boolean', default = true } })
+    schema.optionsKey = 'revealjs-demo'
+    local spec = { schema = schema }
+    local checker = check_mod.new(stub_validator(spec), 'demo')
+    checker:options({})
+    equal(spec.extract_args and spec.extract_args[3], 'revealjs-demo',
+      'options passes the schema optionsKey')
+    equal(spec.extract_args and spec.extract_args[2], 'demo',
+      'options still passes the extension name beside optionsKey')
+  end
+
+  do
+    install_stubs()
+    local spec = { schema = schema_with({ enabled = { type = 'boolean', default = true } }) }
+    local checker = check_mod.new(stub_validator(spec), 'demo')
+    checker:options({})
+    check(spec.extract_args ~= nil and spec.extract_args[3] == nil,
+      'options passes nil without optionsKey',
+      spec.extract_args and tostring(spec.extract_args[3]) or 'extract_meta_options was not called')
+  end
+
+  -- The switch. `enabled` is never implied: the extension is off only when
+  -- its schema declares `enabled` and the document resolves it to `false`.
+  -- Every other case answers true, so a missing schema or an undeclared key
+  -- never turns an extension off.
+  do
+    install_stubs()
+    local checker = check_mod.new(stub_validator({
+      schema = schema_with({ enabled = { type = 'boolean', default = true } }),
+      merged = { enabled = true },
+      defaults = { enabled = true },
+    }), 'demo')
+    checker:options({})
+    returns('enabled is true by default', true, function() return checker:enabled() end)
+    equal(#recorded, 0, 'enabled reports nothing when it can answer')
+  end
+
+  do
+    install_stubs()
+    local checker = check_mod.new(stub_validator({
+      schema = schema_with({ enabled = { type = 'boolean', default = true } }),
+      provided = { enabled = false },
+      merged = { enabled = false },
+      defaults = { enabled = true },
+    }), 'demo')
+    checker:options({})
+    returns('enabled follows a resolved false', false, function() return checker:enabled() end)
+  end
+
+  do
+    install_stubs()
+    local checker = check_mod.new(stub_validator({
+      schema = schema_with({ set = { type = 'string', default = 'octicon' } }),
+      provided = { enabled = false },
+      merged = { enabled = false },
+      defaults = { set = 'octicon' },
+    }), 'demo')
+    checker:options({})
+    returns('enabled ignores an undeclared enabled', true, function() return checker:enabled() end)
+  end
+
+  do
+    install_stubs()
+    local checker = check_mod.new(stub_validator({ err = 'missing' }), 'demo')
+    checker:options({})
+    returns('enabled without a schema is true', true, function() return checker:enabled() end)
+    equal(#recorded, 1, 'enabled without a schema reports nothing further')
+  end
+
+  do
+    install_stubs()
+    local checker = check_mod.new(stub_validator({
+      schema = schema_with({ enabled = { type = 'boolean', default = true } }),
+      merged = { enabled = false },
+      defaults = { enabled = true },
+    }), 'demo')
+    returns('enabled before options is misuse, and answers true', true,
+      function() return checker:enabled() end)
+    equal(#recorded, 1, 'enabled before options is reported once')
+    equal(recorded[1] and recorded[1].level, 'error', 'enabled before options is an error')
+    local message = recorded[1] and recorded[1].message or ''
+    check(message:find('`enabled', 1, true) ~= nil and message:find('`options`', 1, true) ~= nil,
+      'the message names `enabled` and `options`', message)
   end
 
   -- Checking one element's attributes. The `attributes` section declares a map

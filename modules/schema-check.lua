@@ -29,6 +29,15 @@
 --- format name as a metadata key, which a document never has, so it would
 --- report nothing whatever the document wrote.
 ---
+--- A schema may name `optionsKey`, a top-level metadata key that holds its
+--- options in place of `extensions.<name>`. `options` hands that key to
+--- `extract_meta_options`, which reads it from Quarto Wizard schema 2.6.0.
+---
+--- `enabled` is the switch an extension reads to turn itself off for one
+--- document. It is never implied: it answers false only when the schema
+--- declares `enabled` and the document resolves it to `false`. The switch never
+--- stops a render.
+---
 --- Nothing here stops a render unless the environment variable
 --- `QUARTO_SCHEMA_STRICT` is `1`. A schema is configuration, and a fault in the
 --- configuration must not remove the document. Strict mode is for the CI of an
@@ -359,8 +368,12 @@ function Checker:options(meta)
     return self:_settle(deep_copy(self.defaults), self.resolved)
   end
 
+  -- A schema that names `optionsKey` keeps its options under that top-level
+  -- key rather than under `extensions.<name>`. A validator older than Quarto
+  -- Wizard schema 2.6.0 returns no `optionsKey` and ignores a third argument,
+  -- so it reads `extensions.<name>` as before.
   --- @type table<string, any>
-  local provided = self.validator.extract_meta_options(meta, self.extension)
+  local provided = self.validator.extract_meta_options(meta, self.extension, loaded.optionsKey)
   local valid, errors, warnings, merged = self.validator.validate(provided, loaded.options)
 
   for _, message in ipairs(warnings) do
@@ -409,6 +422,34 @@ function Checker:option(key)
     return self:_settle(nil)
   end
   return self:_settle(self.resolved.merged[key])
+end
+
+--- Whether the extension is switched on for this document, after `options`
+--- has run.
+---
+--- `enabled` is never implied. The answer is false only when the schema
+--- declares `enabled` and the document resolves it to `false`. A missing
+--- schema, a schema that does not declare `enabled`, or a document that does
+--- not set it all answer true, so the switch never turns off an extension that
+--- did not ask for it. A document that writes `enabled` for an extension whose
+--- schema does not declare it gets the unknown option warning from `options`,
+--- and the extension stays on.
+---
+--- Called before `options`, it reports `misuse` as `option` does, and answers
+--- true. An extension that runs when it should not is a visible fault, and one
+--- that silently drops its output is not.
+--- @return boolean enabled False only when a declared `enabled` resolves to false
+function Checker:enabled()
+  if not self.options_checked then
+    self:_report('misuse', 'schema-check: `enabled` was called before `options`')
+    return self:_settle(true)
+  end
+  -- `resolved` is set only once a schema with options was read, so `options`
+  -- is a table here.
+  if self.resolved == nil or self.schema.options.enabled == nil then
+    return self:_settle(true)
+  end
+  return self:_settle(self.resolved.merged.enabled ~= false)
 end
 
 --- Check a table of attributes against one named group of the `attributes`
