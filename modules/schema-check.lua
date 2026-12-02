@@ -907,6 +907,8 @@ end
 --- `options.ungated` names handlers, such as `'Meta'`, that run whatever the
 --- switch says, in every table. Use it for setup that stays on when the
 --- extension is off.
+--- An ungated `Meta` runs after the other handlers of its own table, so put it
+--- in a table ahead of the handlers that read its setup.
 --- Options that are not a table, an `ungated` value that is not a list, or an
 --- entry of `ungated` that is not a string is reported as `misuse` and ignored.
 --- A name that no filter table defines as a handler is reported as `misuse`.
@@ -915,7 +917,7 @@ end
 --- @param options table|nil `{ ungated = string[] }`, the handlers left ungated
 --- @return table[] guarded The options table, then the wrapped tables
 --- @usage return schema_check.guard(checker, { { Div = Div } })
---- @usage return schema_check.guard(checker, { { Meta = Meta, Div = Div } }, { ungated = { 'Meta' } })
+--- @usage return schema_check.guard(checker, { { Meta = Meta }, { Div = Div } }, { ungated = { 'Meta' } })
 function M.guard(checker, filters, options)
   require_checker(checker, 'guard')
   if type(filters) ~= 'table' then

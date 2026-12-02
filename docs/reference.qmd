@@ -265,9 +265,11 @@ return check.guard(checker, { { Div = Div } })
 
 If a handler must run when the extension is off, name it in `ungated`.
 For example, a `Meta` handler that sets up a feature that stays on.
+Within one table, Pandoc runs `Meta` after the inline and block handlers.
+If the other handlers read the setup, put `Meta` in a table of its own ahead of them.
 
 ```lua
-return check.guard(checker, { { Meta = Meta, Div = Div } }, { ungated = { 'Meta' } })
+return check.guard(checker, { { Meta = Meta }, { Div = Div } }, { ungated = { 'Meta' } })
 ```
 
 `guard` returns a list of filter tables, so a file that returns it cannot also hold shortcode keys.
