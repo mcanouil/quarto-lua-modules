@@ -38,6 +38,11 @@
 --- declares `enabled` and the document resolves it to `false`. The switch never
 --- stops a render.
 ---
+--- `guard` and `shortcode` read the switch for an extension.
+--- `guard` wraps the filter tables of an entry point, and `shortcode` wraps one
+--- shortcode handler.
+--- When the switch is on, both pass every call through unchanged.
+---
 --- Nothing here stops a render unless the environment variable
 --- `QUARTO_SCHEMA_STRICT` is `1`. A schema is configuration, and a fault in the
 --- configuration must not remove the document. Strict mode is for the CI of an
@@ -768,6 +773,96 @@ function M.new(validator, extension_name, schema_path)
   checker:_settle()
 
   return checker
+end
+
+--- Whether a table is one filter table rather than a list of them.
+--- A filter table has at least one string key whose value is a function.
+--- @param filters table The value an entry point returns
+--- @return boolean single
+local function is_filter_table(filters)
+  for key, value in pairs(filters) do
+    if type(key) == 'string' and type(value) == 'function' then
+      return true
+    end
+  end
+  return false
+end
+
+--- Wrap the filter tables of an entry point so they run only when the
+--- extension is switched on for the document.
+---
+--- The first table of the result reads the options from `Meta` and does
+--- nothing else.
+--- It must be a table of its own, because Pandoc runs the inline handlers,
+--- then the block handlers, then `Meta` within one table.
+--- A `Meta` handler beside the others would read the switch too late.
+---
+--- Each later table is a copy of one of the given tables.
+--- Each function in it answers nil when the extension is off, which leaves the
+--- element as it is, and otherwise returns what the original returns.
+--- Every other value, such as `traverse = 'topdown'`, is copied as it is.
+---
+--- An entry point that hands over one filter table in place of a list is
+--- reported as `misuse` and treated as a list of one table.
+--- @param checker Checker The checker of the extension
+--- @param filters table[] The filter tables of the entry point, in order
+--- @return table[] guarded The options table, then the wrapped tables
+--- @usage return schema_check.guard(checker, { { Div = Div } })
+function M.guard(checker, filters)
+  if is_filter_table(filters) then
+    checker:_report('misuse',
+      'schema-check: `guard` was given one filter table, not a list of filter tables')
+    checker:_settle()
+    filters = { filters }
+  end
+
+  local guarded = {
+    {
+      -- Nothing is returned, so Pandoc keeps the metadata as it is.
+      Meta = function(meta)
+        checker:options(meta)
+      end,
+    },
+  }
+  for _, filter in ipairs(filters) do
+    local copy = {}
+    for key, value in pairs(filter) do
+      if type(value) == 'function' then
+        local handler = value
+        copy[key] = function(...)
+          if not checker:enabled() then
+            return nil
+          end
+          return handler(...)
+        end
+      else
+        copy[key] = value
+      end
+    end
+    guarded[#guarded + 1] = copy
+  end
+  return guarded
+end
+
+--- Wrap a shortcode handler so it returns nothing when the extension is
+--- switched off for the document.
+---
+--- The options are read from the metadata of each call.
+--- `options` checks them on the first call only, so a page with many calls
+--- reports each finding once.
+--- A switched off call returns empty inlines and logs nothing.
+--- @param checker Checker The checker of the extension
+--- @param handler function The shortcode handler
+--- @return function wrapped A handler with the same arguments
+--- @usage return { ['iconify'] = schema_check.shortcode(checker, iconify) }
+function M.shortcode(checker, handler)
+  return function(args, kwargs, meta, raw_args, context)
+    checker:options(meta)
+    if not checker:enabled() then
+      return pandoc.Inlines({})
+    end
+    return handler(args, kwargs, meta, raw_args, context)
+  end
 end
 
 -- ============================================================================
