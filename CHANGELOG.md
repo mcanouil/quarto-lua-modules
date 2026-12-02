@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 2.17.0 (2026-12-02)
+
 - feat: `options` warns when a document still sets `extensions.<name>` for a schema that names `optionsKey`. The warning names the key to use, so the old block is no longer dropped without a word.
 
 ## 2.16.0 (2026-12-02)
