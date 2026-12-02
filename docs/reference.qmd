@@ -233,7 +233,8 @@ A schema can name `optionsKey`, a top-level metadata key that holds the options 
 It can also declare an `enabled` option of type `boolean`.
 `optionsKey` needs Quarto Wizard schema 2.6.0 or newer, and the schema must declare the `$schema` of version 2.
 When a schema names `optionsKey`, the module ignores `extensions.<name>`.
-If a document still sets `extensions.<name>`, `options` reports one warning that names the `optionsKey`.
+If a document still sets `extensions.<name>`, `options` reports a warning that names the `optionsKey`.
+Each checker reports it once, so an extension that builds one checker for its filter and one for its shortcode reports it two times.
 
 ```yaml
 $schema: https://m.canouil.dev/quarto-wizard/assets/schema/v2/extension-schema.json

@@ -2607,6 +2607,7 @@ do
     write(tmp .. '/on.qmd', document(''))
     write(tmp .. '/off.qmd', document('revealjs-switch:\n  enabled: false\n'))
     write(tmp .. '/old.qmd', document('extensions:\n  extension-switch:\n    enabled: false\n'))
+    write(tmp .. '/bare.qmd', document('extensions:\n  extension-switch:\n'))
 
     for _, engine_name in ipairs({ 'quarto', 'q2' }) do
       if os.execute(engine_name .. ' --version > /dev/null 2>&1') then
@@ -2651,6 +2652,17 @@ do
             and log:find('"revealjs-switch"', 1, true) ~= nil,
           engine_name .. ' warns that extensions.<name> is ignored and names the optionsKey',
           log:sub(-400))
+        -- The fixture builds one checker for its filter and one for its
+        -- shortcode, and each reads the options once.
+        local _, count = log:gsub('"extensions%.extension%-switch" are ignored', '')
+        equal(count, 2, engine_name .. ' warns once per checker about extensions.<name>')
+
+        -- A bare key is YAML null. The engine must deliver it in a form the
+        -- check reads as absent, so the page gets no warning.
+        ok, log = render('bare')
+        check(ok, engine_name .. ' renders a page with a bare extensions.<name> key', log:sub(-400))
+        check(log:find('are ignored', 1, true) == nil,
+          engine_name .. ' gives no warning for a bare extensions.<name> key', log:sub(-400))
       else
         io.stdout:write('skip ', engine_name, ' extension switch checks: ', engine_name,
           ' is not on the PATH\n')

@@ -32,8 +32,9 @@
 --- A schema may name `optionsKey`, a top-level metadata key that holds its
 --- options in place of `extensions.<name>`. `options` hands that key to
 --- `extract_meta_options`, which reads it from Quarto Wizard schema 2.6.0.
---- A document that still sets `extensions.<name>` gets one warning that names
---- the `optionsKey`, because nothing reads that block.
+--- A document that still sets `extensions.<name>` gets a warning that names
+--- the `optionsKey`, because nothing reads that block. Each checker reports it
+--- once, so an extension with a filter and a shortcode reports it twice.
 ---
 --- `enabled` is the switch an extension reads to turn itself off for one
 --- document. It is never implied: it answers false only when the schema
