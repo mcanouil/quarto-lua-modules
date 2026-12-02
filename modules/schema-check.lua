@@ -912,6 +912,7 @@ function M.shortcode(checker, handler)
   -- A shortcode alone in its paragraph runs in block context. Empty inlines
   -- there leave an empty paragraph. q2 reads empty blocks as empty inlines,
   -- so one empty `Plain` replaces the paragraph and prints nothing.
+  -- https://github.com/quarto-dev/q2/issues/1453
   local function nothing(context)
     if context == 'block' then
       return pandoc.Blocks({ pandoc.Plain({}) })
