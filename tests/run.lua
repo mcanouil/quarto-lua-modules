@@ -762,6 +762,10 @@ do
         equal(got.book, nil, '`engine.project_metadata` gives nil for a missing book')
         equal(getmetatable(got.website), nil, '`engine.project_metadata` returns plain tables')
         equal(getmetatable(got.website.navbar.right), nil, '`engine.project_metadata` returns plain lists')
+        local single, single_reason = engine.project_metadata(pandoc.Meta({ title = 'x' }))
+        check(type(single) == 'table' and single.website == nil and single.book == nil and single_reason == nil,
+          '`engine.project_metadata` gives a table with no maps outside a project',
+          string.format('got %s, %s', tostring(single), tostring(single_reason)))
       end)
       with_version('1.8.25', function()
         local got, got_reason = engine.project_metadata(site_meta)

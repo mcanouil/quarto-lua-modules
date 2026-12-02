@@ -184,7 +184,8 @@ end
 --- Text values are strings in Quarto 1 and in Quarto 2, so a caller can
 --- compare them without `pandoc.utils.stringify`.
 --- @param meta table|nil The document metadata, used when Quarto gives no `QUARTO_EXECUTE_INFO`
---- @return table|nil project `{ website = table|nil, book = table|nil }`, or nil with a reason
+--- @return table|nil project `{ website = table|nil, book = table|nil }`, or nil with a reason.
+---   Outside a project, both maps are nil: test `project.website` or `project.book`, not the table.
 --- @return string|nil reason Why `QUARTO_EXECUTE_INFO` could not be read, as in `metadata.get_project_metadata`,
 ---   or 'QUARTO_EXECUTE_INFO is unset' in Quarto 1
 --- @usage local project = engine.project_metadata(doc.meta)
