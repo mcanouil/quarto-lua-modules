@@ -385,10 +385,15 @@ function Checker:options(meta)
 
   -- A document written before the schema named `optionsKey` still holds its
   -- options under `extensions.<name>`, which nothing reads any more. Without
-  -- this warning the old block is dropped with no message.
+  -- this warning the old block is dropped with no message. A bare key is YAML
+  -- null, which Pandoc delivers as an empty string, and counts as absent, as
+  -- it does for the validator.
   local extensions = meta and meta.extensions
-  if loaded.optionsKey ~= nil and type(extensions) == 'table'
-      and extensions[self.extension] ~= nil then
+  local old_block = nil
+  if type(extensions) == 'table' then
+    old_block = extensions[self.extension]
+  end
+  if loaded.optionsKey ~= nil and old_block ~= nil and old_block ~= '' then
     self:_report('option_warning', string.format(
       'Options under "extensions.%s" are ignored. Set them under "%s".',
       self.extension, loaded.optionsKey))

@@ -1511,6 +1511,17 @@ do
     equal(#warnings_of(recorded), 0, 'no warning when the options sit under optionsKey only')
   end
 
+  -- A bare `extensions.<name>:` key is YAML null, which Pandoc delivers as an
+  -- empty string. The validator counts it as absent, and so does the warning.
+  do
+    install_stubs()
+    local schema = schema_with({ enabled = { type = 'boolean', default = true } })
+    schema.optionsKey = 'revealjs-demo'
+    local checker = check_mod.new(stub_validator({ schema = schema }), 'demo')
+    checker:options({ extensions = { demo = '' } })
+    equal(#warnings_of(recorded), 0, 'no warning for a bare extensions.<name> key')
+  end
+
   do
     install_stubs()
     local spec = { schema = schema_with({ enabled = { type = 'boolean', default = true } }) }
