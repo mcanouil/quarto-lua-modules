@@ -722,6 +722,10 @@ do
       equal(got.book.title, 'B', '`engine.project_metadata` returns JSON strings as they are')
       equal(got.book.chapters[1], 'a.qmd', '`engine.project_metadata` returns JSON lists as they are')
     end)
+    with_execute_info('{"format":{"metadata":{"website":{"search":{"limit":20}}}}}', function()
+      equal(engine.project_metadata(nil).website.search.limit, '20',
+        '`engine.project_metadata` gives a JSON number as a string, as Quarto 2 does')
+    end)
     with_execute_info('{"format":{"metadata":{"website":{"repo-url":""}}}}', function()
       project_values(nil, 'gives nil for an empty repo-url', nil, nil, 'website')
     end)
@@ -776,6 +780,10 @@ do
     with_env('', function()
       project_values(site_meta, 'reads the document metadata when QUARTO_EXECUTE_INFO is empty',
         'https://r', 'https://s', 'website')
+      with_version('1.8.25', function()
+        project_values(site_meta, 'reports an empty variable as unset on Quarto 1', nil, nil, nil,
+          'QUARTO_EXECUTE_INFO is unset')
+      end)
     end)
 
     for _, case in ipairs({

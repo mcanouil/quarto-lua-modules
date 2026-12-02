@@ -60,8 +60,8 @@ local function plain_string(value)
   return text
 end
 
---- Turn a metadata value into plain Lua: text into a string, a list into an
---- array, a map into a table, without a metatable. Booleans, numbers and
+--- Turn a metadata value into plain Lua: text and numbers into strings, a
+--- list into an array, a map into a table, without a metatable. Booleans and
 --- strings are returned as they are.
 --- @param value any A value from the JSON file or from pandoc.Meta
 --- @return any
@@ -69,6 +69,14 @@ local function to_plain(value)
   local kind = pandoc.utils.type(value)
   if kind == 'Inlines' or kind == 'Blocks' or kind == 'Inline' or kind == 'Block' then
     return pandoc.utils.stringify(value)
+  end
+  -- pandoc.Meta has no number type, so Quarto 2 gives a number as text.
+  -- The JSON decoder of Quarto 1 gives 20 as the float 20.0.
+  if type(value) == 'number' then
+    if value == math.floor(value) then
+      return string.format('%d', value)
+    end
+    return tostring(value)
   end
   if type(value) ~= 'table' then
     return value
@@ -81,7 +89,7 @@ local function to_plain(value)
 end
 
 --- The reason that the `project_*` functions give in Quarto 1 when
---- `QUARTO_EXECUTE_INFO` is unset.
+--- `QUARTO_EXECUTE_INFO` is unset or empty.
 local UNSET_REASON = 'QUARTO_EXECUTE_INFO is unset'
 
 --- Tell whether Quarto 1 runs the filter, from `quarto.version`.

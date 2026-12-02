@@ -3,7 +3,8 @@
 ## Unreleased
 
 - feat: `guard` takes `options.ungated`, a list of handler names that run even when the extension is off. Use it for a `Meta` handler that sets up a feature that stays on.
-- feat: Add `engine.project_metadata`, which returns the `website` and `book` maps as plain Lua tables on Quarto 1 and Quarto 2. When `QUARTO_EXECUTE_INFO` is unset, the `project_*` functions now check the Quarto version, and on Quarto 1 they return the reason `QUARTO_EXECUTE_INFO is unset`, for example on a page from the freeze cache.
+- feat: Add `engine.project_metadata`, which returns the `website` and `book` maps as plain Lua tables on Quarto 1 and Quarto 2.
+- feat: On Quarto 1, the `project_*` functions of `engine` return the reason `QUARTO_EXECUTE_INFO is unset` when the variable is unset or empty, for example on a page from the freeze cache.
 
 ## 2.17.0 (2026-12-02)
 
