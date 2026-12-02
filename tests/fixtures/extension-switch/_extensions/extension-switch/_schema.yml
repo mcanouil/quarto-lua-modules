@@ -1,0 +1,15 @@
+# Schema for the extension-switch test fixture.
+
+$schema: https://m.canouil.dev/quarto-wizard/assets/schema/v2/extension-schema.json
+
+optionsKey: revealjs-switch
+
+options:
+  enabled:
+    type: boolean
+    default: true
+    description: "Turn the extension on or off."
+
+shortcodes:
+  switch:
+    description: "Writes SC-ON."

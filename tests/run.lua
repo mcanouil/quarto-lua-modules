@@ -114,7 +114,7 @@ local EXPECTED = {
     'is_object_empty', 'is_type_simple', 'is_function_userdata', 'get_value',
     'attributes_to_table' },
   paths = { 'resolve_project_path', 'has_extension', 'is_markdown' },
-  ['schema-check'] = { 'new' },
+  ['schema-check'] = { 'new', 'guard', 'shortcode' },
   string = { 'stringify', 'is_empty', 'escape_pattern', 'split', 'trim', 'to_string', 'strip_surrounding',
     'strip_edges', 'find_bracketed_content', 'escape_latex', 'escape_typst',
     'escape_typst_string', 'escape_js_string', 'escape_lua_pattern', 'escape_html',
@@ -947,7 +947,12 @@ do
         spec.schema_path = path
         return spec.schema, spec.err
       end,
-      extract_meta_options = function() return spec.provided or {} end,
+      -- The arguments are kept so a check can read which block the module
+      -- asked for, which the schema's `optionsKey` decides.
+      extract_meta_options = function(meta, name, options_key)
+        spec.extract_args = { meta, name, options_key }
+        return spec.provided or {}
+      end,
       validate = function(values, _, options)
         -- The module resolves the defaults with a second pass over an empty
         -- table, which the real validator answers with the declared defaults
@@ -1444,6 +1449,264 @@ do
     checker:options({})
     equal(checker:option('enabled'), nil, 'without a schema `option` answers nothing')
     equal(#recorded, 1, 'without a schema `option` reports nothing further')
+  end
+
+  -- Where the options are read from. A schema that names `optionsKey` keeps
+  -- its options under that top-level key rather than under
+  -- `extensions.<name>`, and the validator reads whichever key it is handed.
+  do
+    install_stubs()
+    local schema = schema_with({ enabled = { type = 'boolean', default = true } })
+    schema.optionsKey = 'revealjs-demo'
+    local spec = { schema = schema }
+    local checker = check_mod.new(stub_validator(spec), 'demo')
+    checker:options({})
+    equal(spec.extract_args and spec.extract_args[3], 'revealjs-demo',
+      'options passes the schema optionsKey')
+    equal(spec.extract_args and spec.extract_args[2], 'demo',
+      'options still passes the extension name beside optionsKey')
+  end
+
+  do
+    install_stubs()
+    local spec = { schema = schema_with({ enabled = { type = 'boolean', default = true } }) }
+    local checker = check_mod.new(stub_validator(spec), 'demo')
+    checker:options({})
+    check(spec.extract_args ~= nil and spec.extract_args[3] == nil,
+      'options passes nil without optionsKey',
+      spec.extract_args and tostring(spec.extract_args[3]) or 'extract_meta_options was not called')
+  end
+
+  -- The switch. `enabled` is never implied: the extension is off only when
+  -- its schema declares `enabled` and the document resolves it to `false`.
+  -- Every other case answers true, so a missing schema or an undeclared key
+  -- never turns an extension off.
+  local SWITCH = { enabled = { type = 'boolean', default = true } }
+
+  --- Fresh stubs, and a checker whose schema declares `enabled` and whose
+  --- document resolves it to `on`.
+  local function switch_checker(on)
+    install_stubs()
+    return check_mod.new(stub_validator({
+      schema = schema_with(SWITCH),
+      provided = not on and { enabled = false } or nil,
+      merged = { enabled = on },
+      defaults = { enabled = true },
+    }), 'demo')
+  end
+
+  do
+    local checker = switch_checker(true)
+    checker:options({})
+    returns('enabled is true by default', true, function() return checker:enabled() end)
+    equal(#recorded, 0, 'enabled reports nothing when it can answer')
+  end
+
+  do
+    local checker = switch_checker(false)
+    checker:options({})
+    returns('enabled follows a resolved false', false, function() return checker:enabled() end)
+  end
+
+  do
+    install_stubs()
+    local checker = check_mod.new(stub_validator({
+      schema = schema_with({ set = { type = 'string', default = 'octicon' } }),
+      provided = { enabled = false },
+      merged = { enabled = false },
+      defaults = { set = 'octicon' },
+    }), 'demo')
+    checker:options({})
+    returns('enabled ignores an undeclared enabled', true, function() return checker:enabled() end)
+  end
+
+  do
+    install_stubs()
+    local checker = check_mod.new(stub_validator({ err = 'missing' }), 'demo')
+    checker:options({})
+    returns('enabled without a schema is true', true, function() return checker:enabled() end)
+    equal(#recorded, 1, 'enabled without a schema reports nothing further')
+  end
+
+  do
+    local checker = switch_checker(false)
+    returns('enabled before options is misuse, and answers true', true,
+      function() return checker:enabled() end)
+    equal(#recorded, 1, 'enabled before options is reported once')
+    equal(recorded[1] and recorded[1].level, 'error', 'enabled before options is an error')
+    local message = recorded[1] and recorded[1].message or ''
+    check(message:find('`enabled', 1, true) ~= nil and message:find('`options`', 1, true) ~= nil,
+      'the message names `enabled` and `options`', message)
+  end
+
+  -- The wrappers that read the switch. `guard` puts the options check in a
+  -- table of its own ahead of the extension's tables, because Pandoc runs
+  -- inlines, then blocks, then `Meta` within one table. Each handler after it
+  -- runs only when the extension is switched on.
+
+  --- A document with one `Str "x"`, walked through each table in order, as
+  --- Pandoc does with a list of filters.
+  local function run_guarded(filters)
+    local doc = pandoc.Pandoc({ pandoc.Para({ pandoc.Str('x') }) }, pandoc.Meta({}))
+    for _, filter in ipairs(filters) do
+      doc = doc:walk(filter)
+    end
+    return pandoc.utils.stringify(doc.blocks)
+  end
+
+  --- The text of the document after the guarded filters ran. `guard` is
+  --- called directly, so an error from it fails the run.
+  local function guarded_text(checker, filters)
+    return run_guarded(check_mod.guard(checker, filters))
+  end
+
+  local function to_y() return pandoc.Str('y') end
+
+  do
+    local checker = switch_checker(true)
+    equal(guarded_text(checker, { { Str = to_y } }), 'y', 'guard runs the handlers when enabled')
+    equal(#recorded, 0, 'guard reports nothing when enabled')
+  end
+
+  do
+    local checker = switch_checker(false)
+    equal(guarded_text(checker, { { Str = to_y } }), 'x', 'guard skips the handlers when disabled')
+    equal(#recorded, 0, 'guard reports nothing when disabled')
+  end
+
+  do
+    local guarded = check_mod.guard(switch_checker(true), { { traverse = 'topdown', Str = to_y } })
+    equal(#guarded, 2, 'guard adds one table ahead of the extension')
+    equal(guarded[2].traverse, 'topdown', 'guard keeps traverse')
+  end
+
+  -- A topdown handler that returns `el, false` stops the walk below it. The
+  -- wrapper must hand both values back, or the handler under it runs.
+  do
+    local inner = false
+    local text = guarded_text(switch_checker(true), { {
+      traverse = 'topdown',
+      Para = function(el) return el, false end,
+      Str = function() inner = true; return pandoc.Str('y') end,
+    } })
+    check(not inner, 'guard keeps the false of a topdown handler')
+    equal(text, 'x', 'guard leaves the element under a stopped walk as it is')
+  end
+
+  do
+    local checker = switch_checker(true)
+    local text = guarded_text(checker, { Str = to_y })
+    equal(#recorded, 1, 'guard reports a single table')
+    equal(recorded[1] and recorded[1].level, 'error', 'a single table is a misuse error')
+    equal(text, 'y', 'guard still wraps a single table')
+  end
+
+  do
+    local checker = switch_checker(true)
+    local guarded = check_mod.guard(checker, 'filters')
+    equal(#recorded, 1, 'guard reports a value that is not a table')
+    equal(recorded[1] and recorded[1].level, 'error', 'a value that is not a table is a misuse error')
+    equal(#guarded, 1, 'guard returns only the options table for a value that is not a table')
+  end
+
+  -- A handler given in place of a filter table is skipped and reported, and
+  -- the tables around it are still wrapped.
+  do
+    local checker = switch_checker(true)
+    local ok, guarded = pcall(check_mod.guard, checker, { function() end, { Str = to_y } })
+    check(ok, 'guard does not raise on an entry that is not a table', tostring(guarded))
+    equal(#recorded, 1, 'guard reports an entry that is not a table')
+    equal(recorded[1] and recorded[1].level, 'error', 'an entry that is not a table is a misuse error')
+    equal(ok and #guarded, 2, 'guard skips an entry that is not a table and keeps the rest')
+  end
+
+  do
+    local seen = false
+    guarded_text(switch_checker(true), {
+      { Str = to_y },
+      { Meta = function() seen = true end },
+    })
+    check(seen, 'guard keeps a Meta handler of the extension')
+  end
+
+  do
+    local called = false
+    local wrapped = check_mod.shortcode(switch_checker(false), function() called = true end)
+    local result = wrapped({}, {}, {}, {}, 'inline')
+    check(result ~= nil and #result == 0 and pandoc.utils.type(result) == 'Inlines',
+      'shortcode returns empty when disabled', tostring(result))
+    check(not called, 'shortcode does not call the handler when disabled')
+    equal(#recorded, 0, 'shortcode logs nothing when disabled')
+  end
+
+  do
+    local answer = pandoc.Str('icon')
+    local wrapped = check_mod.shortcode(switch_checker(true), function() return answer end)
+    equal(wrapped({}, {}, {}, {}, 'inline'), answer, 'shortcode calls the handler when enabled')
+  end
+
+  -- A shortcode alone in its paragraph runs in block context. Empty inlines
+  -- there leave an empty paragraph, and q2 reads empty blocks as empty
+  -- inlines, so the wrapper answers one empty `Plain`, which prints nothing.
+  do
+    local wrapped = check_mod.shortcode(switch_checker(false), function() return pandoc.Str('z') end)
+    local result = wrapped({}, {}, {}, {}, 'block')
+    check(pandoc.utils.type(result) == 'Blocks' and #result == 1
+      and result[1].t == 'Plain' and #result[1].content == 0,
+      'shortcode returns one empty Plain in block context when disabled', tostring(result))
+  end
+
+  do
+    install_stubs()
+    local validator = stub_validator({
+      schema = schema_with(SWITCH), provided = { enabled = false },
+      merged = { enabled = false }, defaults = { enabled = true },
+    })
+    local extract = validator.extract_meta_options
+    local extracted = 0
+    validator.extract_meta_options = function(...)
+      extracted = extracted + 1
+      return extract(...)
+    end
+    local wrapped = check_mod.shortcode(check_mod.new(validator, 'demo'),
+      function() return pandoc.Str('z') end)
+    for _ = 1, 3 do wrapped({}, {}, {}, {}, 'inline') end
+    equal(extracted, 1, 'shortcode checks options once')
+    equal(#recorded, 0, 'shortcode on a disabled page logs nothing across calls')
+  end
+
+  -- A first call without metadata cannot read the switch. Its fallback answer
+  -- is not kept, so a later call with metadata still turns the extension off.
+  do
+    local wrapped = check_mod.shortcode(switch_checker(false), function() return pandoc.Str('z') end)
+    wrapped({}, {}, nil, {}, 'inline')
+    local result = wrapped({}, {}, {}, {}, 'inline')
+    check(pandoc.utils.type(result) == 'Inlines' and #result == 0,
+      'shortcode reads the switch from a later call after a call without metadata', tostring(result))
+  end
+
+  -- A handler that is not a function, such as a misspelt name that reads nil,
+  -- is the same caller fault as a bad filter list: it is reported once, and
+  -- the shortcode answers empty inlines in place of a nil call at render time.
+  do
+    local wrapped = check_mod.shortcode(switch_checker(true), nil)
+    equal(#recorded, 1, 'shortcode reports a handler that is not a function')
+    equal(recorded[1] and recorded[1].level, 'error', 'a handler that is not a function is a misuse error')
+    local ok, result = pcall(wrapped, {}, {}, {}, {}, 'inline')
+    check(ok and result ~= nil and #result == 0 and pandoc.utils.type(result) == 'Inlines',
+      'shortcode with no handler returns empty inlines', tostring(result))
+  end
+
+  -- A value that is not a checker, such as swapped arguments, has no channel
+  -- to report through, so the wrappers raise at load time with a message
+  -- that names the fault.
+  do
+    local ok_guard, guard_err = pcall(check_mod.guard, { { Str = function() end } }, switch_checker(true))
+    check(not ok_guard and tostring(guard_err):find('`guard` needs a checker', 1, true) ~= nil,
+      'guard raises a clear error for a value that is not a checker', tostring(guard_err))
+    local ok_short, short_err = pcall(check_mod.shortcode, function() end, switch_checker(true))
+    check(not ok_short and tostring(short_err):find('`shortcode` needs a checker', 1, true) ~= nil,
+      'shortcode raises a clear error for a value that is not a checker', tostring(short_err))
   end
 
   -- Checking one element's attributes. The `attributes` section declares a map
@@ -2244,6 +2507,75 @@ do
           engine_name .. ' names the finding when strict mode fails the render', log:sub(-400))
       else
         io.stdout:write('skip ', engine_name, ' element checks: ', engine_name, ' is not on the PATH\n')
+      end
+    end
+  end)
+end
+
+io.stdout:write('# extension switch on both engines\n')
+
+do
+  --- Render the `extension-switch` fixture with each engine on the PATH. Its
+  --- filter and its shortcode go through `guard` and `shortcode`, so the
+  --- `enabled` option of the schema `optionsKey` turns both off.
+  local fixture = here .. 'tests/fixtures/extension-switch/'
+  local catalogue = read(here .. 'scripts/sources.list'):match('\nsource quarto%-wizard %S+ %S+ (%S+)')
+  local manifest = read(fixture .. '_extensions/extension-switch/_dependencies.yml')
+  local vendored = manifest:match('quarto%-wizard:.-version: "([^"]+)"')
+  check(catalogue ~= nil and vendored == catalogue,
+    'the extension-switch fixture vendors the validator release the catalogue pins',
+    string.format('catalogue %s, fixture %s', tostring(catalogue), tostring(vendored)))
+
+  local body = 'x {{< switch >}}\n\n{{< switch >}}\n'
+  local function document(front)
+    return '---\ntitle: Switch\nformat: html\nfilters:\n  - extension-switch\n' .. front .. '---\n\n' .. body
+  end
+
+  pandoc.system.with_temporary_directory('extension-switch-both', function(tmp)
+    local extension = tmp .. '/_extensions/extension-switch'
+    assert(os.execute('cp -R ' .. quote(fixture .. '_extensions') .. ' ' .. quote(tmp)),
+      'cannot copy the extension-switch fixture into ' .. tmp)
+    pandoc.system.make_directory(extension .. '/_vendor/quarto-lua-modules', true)
+    assert(os.execute('cp ' .. quote(here .. 'modules') .. '/*.lua '
+      .. quote(extension .. '/_vendor/quarto-lua-modules')), 'cannot copy the modules into ' .. extension)
+    write(tmp .. '/_quarto.yml', 'project:\n  type: default\nrevealjs-switch:\n  enabled: true\n')
+    write(tmp .. '/on.qmd', document(''))
+    write(tmp .. '/off.qmd', document('revealjs-switch:\n  enabled: false\n'))
+
+    for _, engine_name in ipairs({ 'quarto', 'q2' }) do
+      if os.execute(engine_name .. ' --version > /dev/null 2>&1') then
+        local function render(name)
+          local log = tmp .. '/' .. name .. '-' .. engine_name .. '.log'
+          os.remove(tmp .. '/' .. name .. '.html')
+          local ok = os.execute('cd ' .. quote(tmp) .. ' && ' .. engine_name .. ' render '
+            .. name .. '.qmd > ' .. quote(log) .. ' 2>&1')
+          return ok == true, read(log)
+        end
+
+        local ok, log = render('on')
+        check(ok, engine_name .. ' renders a page with the extension on', log:sub(-400))
+        local html = ok and read(tmp .. '/on.html') or ''
+        check(html:find('SWITCH-ON', 1, true) ~= nil,
+          engine_name .. ' runs the filter when `enabled` is `true`', html:sub(-400))
+        check(html:find('SC-ON', 1, true) ~= nil,
+          engine_name .. ' runs the shortcode when `enabled` is `true`', html:sub(-400))
+
+        ok, log = render('off')
+        check(ok, engine_name .. ' renders a page with the extension off, block shortcode included',
+          log:sub(-400))
+        html = ok and read(tmp .. '/off.html') or ''
+        check(html:find('SWITCH-ON', 1, true) == nil,
+          engine_name .. ' skips the filter when a page sets `enabled: false`', html:sub(-400))
+        check(html:find('SC-ON', 1, true) == nil,
+          engine_name .. ' skips the shortcode, inline and in its own block, when a page sets `enabled: false`',
+          html:sub(-400))
+        check(html:find('<p>x', 1, true) ~= nil,
+          engine_name .. ' keeps the page text when the extension is off', html:sub(-400))
+        check(not html:find('<p>%s*</p>'),
+          engine_name .. ' leaves no empty paragraph where a block shortcode was', html:sub(-400))
+      else
+        io.stdout:write('skip ', engine_name, ' extension switch checks: ', engine_name,
+          ' is not on the PATH\n')
       end
     end
   end)

@@ -1,0 +1,11 @@
+# The filter and the shortcode are in separate files, because a file that returns
+# the list from `guard` cannot also hold shortcode keys.
+title: Extension switch
+author: Mickaël Canouil
+version: 1.0.0
+quarto-required: ">=1.4.0"
+contributes:
+  filters:
+    - extension-switch.lua
+  shortcodes:
+    - extension-switch-shortcode.lua
