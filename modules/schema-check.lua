@@ -791,11 +791,13 @@ end
 --- Read the switch of an extension once, and share the answer.
 ---
 --- The returned function checks the options of `meta` and reads `enabled` on
---- its first call, then gives the same answer on every later call.
+--- its first call with metadata, then gives the same answer on every later
+--- call.
 --- The switch cannot change within a document, and Quarto runs each document
 --- in its own Pandoc process, so the cached answer belongs to one document.
---- A first call without `meta` reads `enabled` alone, which reports `misuse`
---- and answers true, as `enabled` does before `options`.
+--- A call without `meta` before that reads `enabled` alone, which reports
+--- `misuse` and answers true, as `enabled` does before `options`.
+--- That answer is not kept, so a later call with metadata still decides.
 --- @param checker Checker The checker of the extension
 --- @return fun(meta: table|nil): boolean switch
 local function new_switch(checker)
@@ -805,7 +807,13 @@ local function new_switch(checker)
       if meta ~= nil then
         checker:options(meta)
       end
-      on = checker:enabled()
+      -- Only an answer read after the options check is kept, so the
+      -- fallback of a call without metadata does not hide a later `false`.
+      local answer = checker:enabled()
+      if checker.options_checked then
+        on = answer
+      end
+      return answer
     end
     return on
   end

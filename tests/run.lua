@@ -1664,6 +1664,16 @@ do
     equal(#recorded, 0, 'shortcode on a disabled page logs nothing across calls')
   end
 
+  -- A first call without metadata cannot read the switch. Its fallback answer
+  -- is not kept, so a later call with metadata still turns the extension off.
+  do
+    local wrapped = check_mod.shortcode(switch_checker(false), function() return pandoc.Str('z') end)
+    wrapped({}, {}, nil, {}, 'inline')
+    local result = wrapped({}, {}, {}, {}, 'inline')
+    check(pandoc.utils.type(result) == 'Inlines' and #result == 0,
+      'shortcode reads the switch from a later call after a call without metadata', tostring(result))
+  end
+
   -- A handler that is not a function, such as a misspelt name that reads nil,
   -- is the same caller fault as a bad filter list: it is reported once, and
   -- the shortcode answers empty inlines in place of a nil call at render time.
