@@ -1477,6 +1477,48 @@ do
       spec.extract_args and tostring(spec.extract_args[3]) or 'extract_meta_options was not called')
   end
 
+  -- A document written before the move to `optionsKey` still holds its
+  -- options under `extensions.<name>`. The validator no longer reads them, so
+  -- the checker says once which key it reads instead.
+  local function warnings_of(list)
+    local found = {}
+    for _, entry in ipairs(list) do
+      if entry.level == 'warning' then found[#found + 1] = entry.message end
+    end
+    return found
+  end
+
+  do
+    install_stubs()
+    local schema = schema_with({ enabled = { type = 'boolean', default = true } })
+    schema.optionsKey = 'revealjs-demo'
+    local checker = check_mod.new(stub_validator({ schema = schema }), 'demo')
+    checker:options({ extensions = { demo = { enabled = false } } })
+    local found = warnings_of(recorded)
+    equal(#found, 1, 'an extensions.<name> block beside optionsKey gives one warning')
+    check(found[1] ~= nil and found[1]:find('extensions.demo', 1, true) ~= nil
+        and found[1]:find('revealjs-demo', 1, true) ~= nil,
+      'the warning names the old block and the optionsKey',
+      found[1] or 'nothing was reported')
+  end
+
+  do
+    install_stubs()
+    local schema = schema_with({ enabled = { type = 'boolean', default = true } })
+    schema.optionsKey = 'revealjs-demo'
+    local checker = check_mod.new(stub_validator({ schema = schema }), 'demo')
+    checker:options({ ['revealjs-demo'] = { enabled = false }, extensions = { other = {} } })
+    equal(#warnings_of(recorded), 0, 'no warning when the options sit under optionsKey only')
+  end
+
+  do
+    install_stubs()
+    local spec = { schema = schema_with({ enabled = { type = 'boolean', default = true } }) }
+    local checker = check_mod.new(stub_validator(spec), 'demo')
+    checker:options({ extensions = { demo = { enabled = false } } })
+    equal(#warnings_of(recorded), 0, 'no warning for extensions.<name> without optionsKey')
+  end
+
   -- The switch. `enabled` is never implied: the extension is off only when
   -- its schema declares `enabled` and the document resolves it to `false`.
   -- Every other case answers true, so a missing schema or an undeclared key
@@ -2541,6 +2583,7 @@ do
     write(tmp .. '/_quarto.yml', 'project:\n  type: default\nrevealjs-switch:\n  enabled: true\n')
     write(tmp .. '/on.qmd', document(''))
     write(tmp .. '/off.qmd', document('revealjs-switch:\n  enabled: false\n'))
+    write(tmp .. '/old.qmd', document('extensions:\n  extension-switch:\n    enabled: false\n'))
 
     for _, engine_name in ipairs({ 'quarto', 'q2' }) do
       if os.execute(engine_name .. ' --version > /dev/null 2>&1') then
@@ -2573,6 +2616,18 @@ do
           engine_name .. ' keeps the page text when the extension is off', html:sub(-400))
         check(not html:find('<p>%s*</p>'),
           engine_name .. ' leaves no empty paragraph where a block shortcode was', html:sub(-400))
+
+        -- The old block is ignored, so the extension stays on, and the
+        -- render names the key it reads.
+        ok, log = render('old')
+        check(ok, engine_name .. ' renders a page that still sets extensions.<name>', log:sub(-400))
+        html = ok and read(tmp .. '/old.html') or ''
+        check(html:find('SWITCH-ON', 1, true) ~= nil,
+          engine_name .. ' ignores the old extensions.<name> block', html:sub(-400))
+        check(log:find('"extensions.extension-switch" are ignored', 1, true) ~= nil
+            and log:find('"revealjs-switch"', 1, true) ~= nil,
+          engine_name .. ' warns that extensions.<name> is ignored and names the optionsKey',
+          log:sub(-400))
       else
         io.stdout:write('skip ', engine_name, ' extension switch checks: ', engine_name,
           ' is not on the PATH\n')
