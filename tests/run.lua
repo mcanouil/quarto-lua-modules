@@ -666,11 +666,15 @@ do
     end)
   end
 
-  --- Run `fn` with `quarto.version` set to `version`, then unset it again.
+  --- Run `fn` with `quarto.version` set to `version`, then restore the earlier value.
   local function with_version(version, fn)
+    local previous = _G.quarto.version
     _G.quarto.version = pandoc.types.Version(version)
-    fn()
-    _G.quarto.version = nil
+    local ok, err = pcall(fn)
+    _G.quarto.version = previous
+    if not ok then
+      error(err, 0)
+    end
   end
 
   --- Check the three project values for one setup, called with `meta`.

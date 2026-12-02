@@ -5,9 +5,9 @@
 --- @author Mickaël Canouil
 ---
 --- Each function returns the same value in Quarto 1 and in Quarto 2 for the
---- same document. It reads the data that is present first, so it keeps
---- working when Quarto 2 adds a route. It reads the Quarto version only when
---- the data is absent.
+--- same document. It reads `QUARTO_EXECUTE_INFO` first on both engines, so it
+--- keeps working when Quarto 2 adds that route. It reads the Quarto version
+--- only when the variable is unset.
 ---
 --- Known limit: Quarto 1 does not set `QUARTO_EXECUTE_INFO` for a page that it
 --- takes from the freeze cache, so the `project_*` functions give no value
@@ -80,28 +80,24 @@ local function to_plain(value)
   return plain
 end
 
---- Tell which major Quarto runs the filter, from `quarto.version`.
+--- The reason that the `project_*` functions give in Quarto 1 when
+--- `QUARTO_EXECUTE_INFO` is unset.
+local UNSET_REASON = 'QUARTO_EXECUTE_INFO is unset'
+
+--- Tell whether Quarto 1 runs the filter, from `quarto.version`.
 --- Quarto 1 development builds report 99.9.9, so 99 and above is Quarto 1.
---- @return integer|nil generation 1, 2, or nil when the version is missing or below 1
-local function quarto_generation()
+--- @return boolean is_quarto1 False for Quarto 2, and when the version is missing or below 1
+local function is_quarto1()
   local version = quarto and quarto.version
-  if version == nil then
-    return nil
-  end
-  if version >= '2' and version < '99' then
-    return 2
-  end
-  if version >= '1' then
-    return 1
-  end
-  return nil
+  return version ~= nil and version >= '1' and (version < '2' or version >= '99')
 end
 
 --- Read the `website` and `book` maps of the project.
 --- Quarto 1 writes them to the file that `QUARTO_EXECUTE_INFO` names.
 --- Quarto 2 does not set the variable, and gives them in the document metadata.
---- When the variable is unset in Quarto 1, the document metadata has no maps,
---- so the reason 'QUARTO_EXECUTE_INFO is unset' is returned.
+--- When the variable is unset in Quarto 1, the document metadata does not hold
+--- the project maps, so a `website` key there is page metadata. The reason
+--- `UNSET_REASON` is returned, and the document metadata is not read.
 --- @param meta table|nil The document metadata
 --- @return table|nil website, table|nil book, string|nil reason
 local function project_maps(meta)
@@ -112,8 +108,8 @@ local function project_maps(meta)
   if reason ~= nil then
     return nil, nil, reason
   end
-  if quarto_generation() == 1 then
-    return nil, nil, 'QUARTO_EXECUTE_INFO is unset'
+  if is_quarto1() then
+    return nil, nil, UNSET_REASON
   end
   if meta == nil then
     return nil, nil, nil

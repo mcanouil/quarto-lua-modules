@@ -61,8 +61,8 @@ Loads a filter that an extension bundles, and skips it when the page runs the pr
 
 Gives the values that Quarto 1 and Quarto 2 expose through different routes.
 Each function returns the same value on both engines for the same document.
-It reads the data that is present first.
-It reads the Quarto version only when the data is absent.
+It reads `QUARTO_EXECUTE_INFO` first on both engines.
+It reads the Quarto version only when the variable is unset.
 It needs `metadata.lua` and `string.lua`.
 
 | Function | Returns | What it does |
