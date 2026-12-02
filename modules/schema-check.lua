@@ -864,8 +864,11 @@ local function read_ungated(checker, options)
       .. type(options.ungated) .. ', not a list of handler names')
     return ungated
   end
-  if options.ungated[1] == nil and next(options.ungated) ~= nil then
-    misuse('schema-check: `guard` was given `ungated` as a set, not a list of handler names')
+  local keys, items = 0, 0
+  for _ in pairs(options.ungated) do keys = keys + 1 end
+  for _ in ipairs(options.ungated) do items = items + 1 end
+  if keys ~= items then
+    misuse('schema-check: `guard` was given `ungated` with keys outside a list, not a list of handler names')
     return ungated
   end
   for position, name in ipairs(options.ungated) do

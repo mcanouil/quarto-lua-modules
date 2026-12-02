@@ -1745,6 +1745,15 @@ do
 
   do
     local checker = switch_checker(false)
+    local text = run_guarded(check_mod.guard(checker, {
+      { Str = to_y, Meta = function() end },
+    }, { ungated = { 'Meta', Str = true } }))
+    equal(#recorded, 1, 'guard reports an ungated list with extra keys')
+    equal(text, 'x', 'guard gates a handler named by a key outside the list')
+  end
+
+  do
+    local checker = switch_checker(false)
     run_guarded(check_mod.guard(checker, { { Str = to_y } }, { ungated = { 'str' } }))
     equal(#recorded, 1, 'guard reports an ungated name that matches no handler')
     local message = recorded[1] and recorded[1].message or ''
