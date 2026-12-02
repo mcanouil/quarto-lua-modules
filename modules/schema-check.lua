@@ -910,10 +910,11 @@ function M.shortcode(checker, handler)
   require_checker(checker, 'shortcode')
 
   -- A shortcode alone in its paragraph runs in block context. Empty inlines
-  -- there leave an empty paragraph with q2, and empty blocks remove it.
+  -- there leave an empty paragraph. q2 reads empty blocks as empty inlines,
+  -- so one empty `Plain` replaces the paragraph and prints nothing.
   local function nothing(context)
     if context == 'block' then
-      return pandoc.Blocks({})
+      return pandoc.Blocks({ pandoc.Plain({}) })
     end
     return pandoc.Inlines({})
   end

@@ -1646,13 +1646,14 @@ do
   end
 
   -- A shortcode alone in its paragraph runs in block context. Empty inlines
-  -- there leave an empty paragraph with q2, so the wrapper answers empty
-  -- blocks, which remove it.
+  -- there leave an empty paragraph, and q2 reads empty blocks as empty
+  -- inlines, so the wrapper answers one empty `Plain`, which prints nothing.
   do
     local wrapped = check_mod.shortcode(switch_checker(false), function() return pandoc.Str('z') end)
     local result = wrapped({}, {}, {}, {}, 'block')
-    check(pandoc.utils.type(result) == 'Blocks' and #result == 0,
-      'shortcode returns empty blocks in block context when disabled', tostring(result))
+    check(pandoc.utils.type(result) == 'Blocks' and #result == 1
+      and result[1].t == 'Plain' and #result[1].content == 0,
+      'shortcode returns one empty Plain in block context when disabled', tostring(result))
   end
 
   do
