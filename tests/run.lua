@@ -1737,6 +1737,13 @@ do
   end
 
   do
+    local checker = switch_checker(false)
+    local text = run_guarded(check_mod.guard(checker, { { Str = to_y } }, { ungated = { Str = true } }))
+    equal(#recorded, 1, 'guard reports an ungated set in place of a list')
+    equal(text, 'x', 'guard gates every handler when ungated is a set')
+  end
+
+  do
     local called = false
     local wrapped = check_mod.shortcode(switch_checker(false), function() called = true end)
     local result = wrapped({}, {}, {}, {}, 'inline')

@@ -864,6 +864,10 @@ local function read_ungated(checker, options)
       .. type(options.ungated) .. ', not a list of handler names')
     return ungated
   end
+  if options.ungated[1] == nil and next(options.ungated) ~= nil then
+    misuse('schema-check: `guard` was given `ungated` as a set, not a list of handler names')
+    return ungated
+  end
   for position, name in ipairs(options.ungated) do
     if type(name) == 'string' then
       ungated[name] = true
