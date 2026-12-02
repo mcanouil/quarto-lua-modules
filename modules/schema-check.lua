@@ -773,6 +773,21 @@ function M.new(validator, extension_name, schema_path)
   return checker
 end
 
+--- Raise when a wrapper is given something that is not a checker.
+---
+--- A value that is not a checker has no `_report` to report through, so the
+--- fault cannot be reported as `misuse`. It is raised when the entry point
+--- loads, with the name of the wrapper, which is where the caller looks.
+--- @param checker any The value given as the checker
+--- @param wrapper string The name of the wrapper that was called
+local function require_checker(checker, wrapper)
+  if getmetatable(checker) ~= Checker then
+    error(string.format(
+      'schema-check: `%s` needs a checker from `new` as its first argument, not a %s',
+      wrapper, type(checker)), 3)
+  end
+end
+
 --- Read the switch of an extension once, and share the answer.
 ---
 --- The returned function checks the options of `meta` and reads `enabled` on
@@ -819,6 +834,7 @@ end
 --- @return table[] guarded The options table, then the wrapped tables
 --- @usage return schema_check.guard(checker, { { Div = Div } })
 function M.guard(checker, filters)
+  require_checker(checker, 'guard')
   if type(filters) ~= 'table' then
     checker:_report('misuse', 'schema-check: `guard` was given a '
       .. type(filters) .. ', not a list of filter tables')
@@ -867,11 +883,23 @@ end
 --- The options are read from the metadata of the first call only, so a page
 --- with many calls reports each finding once.
 --- A switched off call returns empty inlines and logs nothing.
+--- A handler that is not a function, such as a misspelt name that reads nil,
+--- is reported as `misuse`, and every call then returns empty inlines.
 --- @param checker Checker The checker of the extension
 --- @param handler function The shortcode handler
 --- @return function wrapped A handler with the same arguments
 --- @usage return { ['iconify'] = schema_check.shortcode(checker, iconify) }
 function M.shortcode(checker, handler)
+  require_checker(checker, 'shortcode')
+  if type(handler) ~= 'function' then
+    checker:_report('misuse', 'schema-check: `shortcode` was given a '
+      .. type(handler) .. ', not a handler function')
+    checker:_settle()
+    return function()
+      return pandoc.Inlines({})
+    end
+  end
+
   local switch = new_switch(checker)
   return function(args, kwargs, meta, raw_args, context)
     if not switch(meta) then

@@ -1653,6 +1653,30 @@ do
     equal(#recorded, 0, 'shortcode on a disabled page logs nothing across calls')
   end
 
+  -- A handler that is not a function, such as a misspelt name that reads nil,
+  -- is the same caller fault as a bad filter list: it is reported once, and
+  -- the shortcode answers empty inlines in place of a nil call at render time.
+  do
+    local wrapped = check_mod.shortcode(switch_checker(true), nil)
+    equal(#recorded, 1, 'shortcode reports a handler that is not a function')
+    equal(recorded[1] and recorded[1].level, 'error', 'a handler that is not a function is a misuse error')
+    local ok, result = pcall(wrapped, {}, {}, {}, {}, 'inline')
+    check(ok and result ~= nil and #result == 0 and pandoc.utils.type(result) == 'Inlines',
+      'shortcode with no handler returns empty inlines', tostring(result))
+  end
+
+  -- A value that is not a checker, such as swapped arguments, has no channel
+  -- to report through, so the wrappers raise at load time with a message
+  -- that names the fault.
+  do
+    local ok_guard, guard_err = pcall(check_mod.guard, { { Str = function() end } }, switch_checker(true))
+    check(not ok_guard and tostring(guard_err):find('`guard` needs a checker', 1, true) ~= nil,
+      'guard raises a clear error for a value that is not a checker', tostring(guard_err))
+    local ok_short, short_err = pcall(check_mod.shortcode, function() end, switch_checker(true))
+    check(not ok_short and tostring(short_err):find('`shortcode` needs a checker', 1, true) ~= nil,
+      'shortcode raises a clear error for a value that is not a checker', tostring(short_err))
+  end
+
   -- Checking one element's attributes. The `attributes` section declares a map
   -- of groups, and a schema may use both a group named after the element and
   -- `_any`, which quarto-revealjs-tabset does: `panel-tabset` carries the
