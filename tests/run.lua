@@ -726,6 +726,16 @@ do
       equal(engine.project_metadata(nil).website.search.limit, '20',
         '`engine.project_metadata` gives a JSON number as a string, as Quarto 2 does')
     end)
+    with_execute_info('{"format":{"metadata":{"website":{"search":{"limit":1e30}}}}}', function()
+      local ok, got = pcall(engine.project_metadata, nil)
+      check(ok and type(got.website.search.limit) == 'string',
+        '`engine.project_metadata` gives a number beyond the integer range as a string', tostring(got))
+    end)
+    with_execute_info('{"format":{"metadata":{"website":"x","book":{"title":"B"}}}}', function()
+      local got = engine.project_metadata(nil)
+      equal(got.website, nil, '`engine.project_metadata` drops a website that is not a map')
+      equal(got.book.title, 'B', '`engine.project_metadata` keeps the book next to a website that is not a map')
+    end)
     with_execute_info('{"format":{"metadata":{"website":{"repo-url":""}}}}', function()
       project_values(nil, 'gives nil for an empty repo-url', nil, nil, 'website')
     end)

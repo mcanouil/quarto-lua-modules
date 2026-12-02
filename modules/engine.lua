@@ -73,10 +73,7 @@ local function to_plain(value)
   -- pandoc.Meta has no number type, so Quarto 2 gives a number as text.
   -- The JSON decoder of Quarto 1 gives 20 as the float 20.0.
   if type(value) == 'number' then
-    if value == math.floor(value) then
-      return string.format('%d', value)
-    end
-    return tostring(value)
+    return tostring(math.tointeger(value) or value)
   end
   if type(value) ~= 'table' then
     return value
@@ -202,7 +199,11 @@ function M.project_metadata(meta)
   if reason ~= nil then
     return nil, reason
   end
-  return { website = to_plain(website), book = to_plain(book) }, nil
+  local maps = { website = website, book = book }
+  for key, map in pairs(maps) do
+    maps[key] = type(map) == 'table' and to_plain(map) or nil
+  end
+  return maps, nil
 end
 
 -- ============================================================================
