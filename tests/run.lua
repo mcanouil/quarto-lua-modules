@@ -1522,6 +1522,18 @@ do
     equal(#warnings_of(recorded), 0, 'no warning for a bare extensions.<name> key')
   end
 
+  -- A scalar under `extensions` holds no block to index, so the check must
+  -- not raise on it.
+  for _, scalar in ipairs({ '', true, 2 }) do
+    install_stubs()
+    local schema = schema_with({ enabled = { type = 'boolean', default = true } })
+    schema.optionsKey = 'revealjs-demo'
+    local checker = check_mod.new(stub_validator({ schema = schema }), 'demo')
+    local ok, err = pcall(checker.options, checker, { extensions = scalar })
+    check(ok, 'options does not raise on extensions = ' .. tostring(scalar), tostring(err))
+    equal(#warnings_of(recorded), 0, 'no warning for extensions = ' .. tostring(scalar))
+  end
+
   do
     install_stubs()
     local spec = { schema = schema_with({ enabled = { type = 'boolean', default = true } }) }
