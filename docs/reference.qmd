@@ -260,6 +260,11 @@ local checker = check.new(validator, 'revealjs-switch')
 return check.guard(checker, { { Div = Div } })
 ```
 
+`guard` returns a list of filter tables, so a file that returns it cannot also hold shortcode keys.
+Put the shortcode handlers, wrapped with `shortcode`, in their own file.
+List the filter file under `filters:` and the shortcode file under `shortcodes:` in `_extension.yml`.
+If one file holds both, the filter does not run, and Quarto gives no message.
+
 A shortcode file wraps each handler.
 
 ```lua
