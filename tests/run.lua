@@ -1645,6 +1645,16 @@ do
     equal(wrapped({}, {}, {}, {}, 'inline'), answer, 'shortcode calls the handler when enabled')
   end
 
+  -- A shortcode alone in its paragraph runs in block context. Empty inlines
+  -- there leave an empty paragraph with q2, so the wrapper answers empty
+  -- blocks, which remove it.
+  do
+    local wrapped = check_mod.shortcode(switch_checker(false), function() return pandoc.Str('z') end)
+    local result = wrapped({}, {}, {}, {}, 'block')
+    check(pandoc.utils.type(result) == 'Blocks' and #result == 0,
+      'shortcode returns empty blocks in block context when disabled', tostring(result))
+  end
+
   do
     install_stubs()
     local validator = stub_validator({

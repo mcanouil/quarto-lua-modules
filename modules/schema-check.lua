@@ -899,28 +899,38 @@ end
 ---
 --- The options are read from the metadata of the first call only, so a page
 --- with many calls reports each finding once.
---- A switched off call returns empty inlines and logs nothing.
+--- A switched off call returns nothing and logs nothing.
 --- A handler that is not a function, such as a misspelt name that reads nil,
---- is reported as `misuse`, and every call then returns empty inlines.
+--- is reported as `misuse`, and every call then returns nothing.
 --- @param checker Checker The checker of the extension
 --- @param handler function The shortcode handler
 --- @return function wrapped A handler with the same arguments
 --- @usage return { ['iconify'] = schema_check.shortcode(checker, iconify) }
 function M.shortcode(checker, handler)
   require_checker(checker, 'shortcode')
+
+  -- A shortcode alone in its paragraph runs in block context. Empty inlines
+  -- there leave an empty paragraph with q2, and empty blocks remove it.
+  local function nothing(context)
+    if context == 'block' then
+      return pandoc.Blocks({})
+    end
+    return pandoc.Inlines({})
+  end
+
   if type(handler) ~= 'function' then
     checker:_report('misuse', 'schema-check: `shortcode` was given a '
       .. type(handler) .. ', not a handler function')
     checker:_settle()
-    return function()
-      return pandoc.Inlines({})
+    return function(_, _, _, _, context)
+      return nothing(context)
     end
   end
 
   local switch = new_switch(checker)
   return function(args, kwargs, meta, raw_args, context)
     if not switch(meta) then
-      return pandoc.Inlines({})
+      return nothing(context)
     end
     return handler(args, kwargs, meta, raw_args, context)
   end
