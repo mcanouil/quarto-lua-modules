@@ -61,14 +61,16 @@ Loads a filter that an extension bundles, and skips it when the page runs the pr
 
 Gives the values that Quarto 1 and Quarto 2 expose through different routes.
 Each function returns the same value on both engines for the same document.
-It reads the data that is present, and never the name or the version of the engine.
+It reads `QUARTO_EXECUTE_INFO` first on both engines.
+It reads the Quarto version only when the variable is unset.
 It needs `metadata.lua` and `string.lua`.
 
 | Function | Returns | What it does |
 | --- | --- | --- |
-| `project_repo_url(meta)` | `string` or `nil`, reason | Returns `website.repo-url`, else `book.repo-url`. Quarto 1 gives it in `QUARTO_EXECUTE_INFO`, and Quarto 2 in the document metadata `meta`. The reason is the same as for `metadata.get_project_metadata`, and is set only when `QUARTO_EXECUTE_INFO` cannot be read. |
+| `project_repo_url(meta)` | `string` or `nil`, reason | Returns `website.repo-url`, else `book.repo-url`. Quarto 1 gives it in `QUARTO_EXECUTE_INFO`, and Quarto 2 in the document metadata `meta`. The reason is the same as for `metadata.get_project_metadata` when `QUARTO_EXECUTE_INFO` cannot be read. In Quarto 1, the reason is `QUARTO_EXECUTE_INFO is unset` when the variable is unset or empty. |
 | `project_site_url(meta)` | `string` or `nil`, reason | Returns `website.site-url`, else `book.site-url`, by the same rule as `project_repo_url`. |
 | `project_kind(meta)` | `'book'`, `'website'` or `nil`, reason | Returns `'book'` when the project has a `book` map, else `'website'` when it has a `website` map. Returns `nil` for any other project and for a single file. |
+| `project_metadata(meta)` | table or `nil`, reason | Returns `{ website = ..., book = ... }`, the project maps as plain Lua tables. Text and numbers are strings on both engines, lists are arrays, and booleans stay booleans. Outside a project, both maps are `nil`, so test `website` or `book`, not the table. Returns `nil` and the reason of `project_repo_url` when the maps cannot be read. |
 | `document_dir()` | `string` or `nil` | Returns the directory of the document being rendered, from `quarto.doc.input_file`. When that is missing, it reads `QUARTO_DOCUMENT_PATH`. |
 | `slide_level(meta)` | integer | Returns the Reveal.js slide level. Quarto 1 gives it in `PANDOC_WRITER_OPTIONS.slide_level`, and Quarto 2 in the `slide-level` metadata. Returns 2 when nothing sets it. |
 | `is_output(kind)` | `boolean` | Returns whether the output is of `kind`: `html`, `revealjs`, `typst` or `docx`. It uses `quarto.format.is_<kind>_output()` when it exists, and the `FORMAT` test of Quarto 1 otherwise. Any other kind raises an error. |
@@ -76,8 +78,12 @@ It needs `metadata.lua` and `string.lua`.
 : Functions of `engine.lua`. {.striped .hover tbl-colwidths="[25,20,55]"}
 
 Quarto 1 does not set `QUARTO_EXECUTE_INFO` for a page that it takes from the freeze cache (`execute: freeze`).
-For such a page, rendered alone or first, the three `project_*` functions return `nil` in Quarto 1 and the project values in Quarto 2.
-`metadata.get_project_metadata` has the same limit in Quarto 1.
+For such a page, rendered alone or first, the four `project_*` functions return `nil` and the reason `QUARTO_EXECUTE_INFO is unset` in Quarto 1.
+In Quarto 2, they return the project values.
+The functions tell Quarto 1 from Quarto 2 with `quarto.version`: Quarto 2 is version 2 and above, below 99.
+A Quarto 1 development build reports version 99.9.9.
+Without `quarto.version`, the functions read the document metadata.
+`metadata.get_project_metadata` has the same limit in Quarto 1, and returns no reason.
 
 Pass the document metadata from a `Pandoc` or `Meta` handler:
 

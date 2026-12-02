@@ -103,8 +103,8 @@ local EXPECTED = {
     'parse_sections', 'extract_code_metadata' },
   git = { 'get_repository' },
   embedded = { 'load' },
-  engine = { 'project_repo_url', 'project_site_url', 'project_kind', 'document_dir', 'slide_level',
-    'is_output' },
+  engine = { 'project_repo_url', 'project_site_url', 'project_kind', 'project_metadata', 'document_dir',
+    'slide_level', 'is_output' },
   html = { 'raw_header', 'get_extension_version', 'ensure_html_dependency', 'reset_dependencies' },
   logging = { 'log_error', 'log_warning', 'log_output', 'log_debug' },
   lookup = { 'is_valid_value', 'in_array', 'keyword_to_value', 'size_to_css' },
@@ -666,6 +666,17 @@ do
     end)
   end
 
+  --- Run `fn` with `quarto.version` set to `version`, then restore the earlier value.
+  local function with_version(version, fn)
+    local previous = _G.quarto.version
+    _G.quarto.version = pandoc.types.Version(version)
+    local ok, err = pcall(fn)
+    _G.quarto.version = previous
+    if not ok then
+      error(err, 0)
+    end
+  end
+
   --- Check the three project values for one setup, called with `meta`.
   local function project_values(meta, description, repo, site, kind, reason)
     local fns = {
@@ -693,6 +704,10 @@ do
         project_values(nil, 'reads a website from QUARTO_EXECUTE_INFO', 'https://r', 'https://s', 'website')
         project_values(pandoc.Meta({ book = { ['repo-url'] = 'https://m' } }),
           'prefers QUARTO_EXECUTE_INFO to the document metadata', 'https://r', 'https://s', 'website')
+        with_version('2.0.50', function()
+          project_values(pandoc.Meta({ book = { ['repo-url'] = 'https://m' } }),
+            'prefers QUARTO_EXECUTE_INFO to the document metadata on Quarto 2', 'https://r', 'https://s', 'website')
+        end)
       end)
     with_execute_info('{"format":{"metadata":{"book":{"repo-url":"https://b","site-url":"https://bs"}}}}',
       function()
@@ -702,6 +717,25 @@ do
       function()
         project_values(nil, 'gives the website value and the book kind when both exist', 'https://w', nil, 'book')
       end)
+    with_execute_info('{"format":{"metadata":{"book":{"title":"B","chapters":["a.qmd"]}}}}', function()
+      local got = engine.project_metadata(nil)
+      equal(got.book.title, 'B', '`engine.project_metadata` returns JSON strings as they are')
+      equal(got.book.chapters[1], 'a.qmd', '`engine.project_metadata` returns JSON lists as they are')
+    end)
+    with_execute_info('{"format":{"metadata":{"website":{"search":{"limit":20}}}}}', function()
+      equal(engine.project_metadata(nil).website.search.limit, '20',
+        '`engine.project_metadata` gives a JSON number as a string, as Quarto 2 does')
+    end)
+    with_execute_info('{"format":{"metadata":{"website":{"search":{"limit":1e30}}}}}', function()
+      local ok, got = pcall(engine.project_metadata, nil)
+      check(ok and type(got.website.search.limit) == 'string',
+        '`engine.project_metadata` gives a number beyond the integer range as a string', tostring(got))
+    end)
+    with_execute_info('{"format":{"metadata":{"website":"x","book":{"title":"B"}}}}', function()
+      local got = engine.project_metadata(nil)
+      equal(got.website, nil, '`engine.project_metadata` drops a website that is not a map')
+      equal(got.book.title, 'B', '`engine.project_metadata` keeps the book next to a website that is not a map')
+    end)
     with_execute_info('{"format":{"metadata":{"website":{"repo-url":""}}}}', function()
       project_values(nil, 'gives nil for an empty repo-url', nil, nil, 'website')
     end)
@@ -713,10 +747,53 @@ do
         'reads a book from the document metadata', 'https://b', nil, 'book')
       project_values(pandoc.Meta({ title = 'x' }), 'gives nil outside a project', nil, nil, nil)
       project_values(nil, 'gives nil without QUARTO_EXECUTE_INFO or metadata', nil, nil, nil)
+      with_version('1.8.25', function()
+        project_values(site_meta, 'reports the unset variable on Quarto 1', nil, nil, nil,
+          'QUARTO_EXECUTE_INFO is unset')
+      end)
+      with_version('99.9.9', function()
+        project_values(site_meta, 'treats a 99.9.9 development build as Quarto 1', nil, nil, nil,
+          'QUARTO_EXECUTE_INFO is unset')
+      end)
+      with_version('2.0.50', function()
+        project_values(site_meta, 'reads the document metadata on Quarto 2', 'https://r', 'https://s', 'website')
+      end)
+      with_version('0.47.0', function()
+        project_values(site_meta, 'reads the document metadata for an unknown version',
+          'https://r', 'https://s', 'website')
+      end)
+
+      with_version('2.0.50', function()
+        local got, got_reason = engine.project_metadata(pandoc.Meta({ website = {
+          title = pandoc.Inlines('Site'), search = false,
+          navbar = { right = { { href = pandoc.Inlines('#gitlink-widget') } } },
+        } }))
+        equal(got_reason, nil, '`engine.project_metadata` gives no reason on Quarto 2')
+        equal(got.website.title, 'Site', '`engine.project_metadata` stringifies inlines')
+        equal(got.website.search, false, '`engine.project_metadata` keeps a boolean')
+        equal(got.website.navbar.right[1].href, '#gitlink-widget',
+          '`engine.project_metadata` keeps nested lists and maps')
+        equal(got.book, nil, '`engine.project_metadata` gives nil for a missing book')
+        equal(getmetatable(got.website), nil, '`engine.project_metadata` returns plain tables')
+        equal(getmetatable(got.website.navbar.right), nil, '`engine.project_metadata` returns plain lists')
+        local single, single_reason = engine.project_metadata(pandoc.Meta({ title = 'x' }))
+        check(type(single) == 'table' and single.website == nil and single.book == nil and single_reason == nil,
+          '`engine.project_metadata` gives a table with no maps outside a project',
+          string.format('got %s, %s', tostring(single), tostring(single_reason)))
+      end)
+      with_version('1.8.25', function()
+        local got, got_reason = engine.project_metadata(site_meta)
+        equal(got, nil, '`engine.project_metadata` gives nil in Quarto 1 without the variable')
+        equal(got_reason, 'QUARTO_EXECUTE_INFO is unset', '`engine.project_metadata` gives the unset reason')
+      end)
     end)
     with_env('', function()
       project_values(site_meta, 'reads the document metadata when QUARTO_EXECUTE_INFO is empty',
         'https://r', 'https://s', 'website')
+      with_version('1.8.25', function()
+        project_values(site_meta, 'reports an empty variable as unset on Quarto 1', nil, nil, nil,
+          'QUARTO_EXECUTE_INFO is unset')
+      end)
     end)
 
     for _, case in ipairs({
