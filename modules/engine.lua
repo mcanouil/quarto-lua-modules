@@ -5,12 +5,13 @@
 --- @author Mickaël Canouil
 ---
 --- Each function returns the same value in Quarto 1 and in Quarto 2 for the
---- same document. It reads the data that is present, never the name or the
---- version of the engine, so it keeps working when Quarto 2 adds a route.
+--- same document. It reads the data that is present first, so it keeps
+--- working when Quarto 2 adds a route. It reads the Quarto version only when
+--- the data is absent.
 ---
 --- Known limit: Quarto 1 does not set `QUARTO_EXECUTE_INFO` for a page that it
---- takes from the freeze cache, so the `project_*` functions return nil there
---- in Quarto 1, as `metadata.get_project_metadata` does.
+--- takes from the freeze cache, so the `project_*` functions give no value
+--- there in Quarto 1. They give the reason 'QUARTO_EXECUTE_INFO is unset'.
 
 local M = {}
 
@@ -59,9 +60,28 @@ local function plain_string(value)
   return text
 end
 
+--- Tell which major Quarto runs the filter, from `quarto.version`.
+--- Quarto 1 development builds report 99.9.9, so 99 and above is Quarto 1.
+--- @return integer|nil generation 1, 2, or nil when the version is missing or below 1
+local function quarto_generation()
+  local version = quarto and quarto.version
+  if version == nil then
+    return nil
+  end
+  if version >= '2' and version < '99' then
+    return 2
+  end
+  if version >= '1' then
+    return 1
+  end
+  return nil
+end
+
 --- Read the `website` and `book` maps of the project.
 --- Quarto 1 writes them to the file that `QUARTO_EXECUTE_INFO` names.
 --- Quarto 2 does not set the variable, and gives them in the document metadata.
+--- When the variable is unset in Quarto 1, the document metadata has no maps,
+--- so the reason 'QUARTO_EXECUTE_INFO is unset' is returned.
 --- @param meta table|nil The document metadata
 --- @return table|nil website, table|nil book, string|nil reason
 local function project_maps(meta)
@@ -71,6 +91,9 @@ local function project_maps(meta)
   end
   if reason ~= nil then
     return nil, nil, reason
+  end
+  if quarto_generation() == 1 then
+    return nil, nil, 'QUARTO_EXECUTE_INFO is unset'
   end
   if meta == nil then
     return nil, nil, nil
@@ -104,7 +127,8 @@ end
 --- Get the repository URL of the project: `website.repo-url`, else `book.repo-url`.
 --- @param meta table|nil The document metadata, used when Quarto gives no `QUARTO_EXECUTE_INFO`
 --- @return string|nil url The URL, or nil when the project sets none
---- @return string|nil reason Why `QUARTO_EXECUTE_INFO` could not be read, as in `metadata.get_project_metadata`
+--- @return string|nil reason Why `QUARTO_EXECUTE_INFO` could not be read, as in `metadata.get_project_metadata`,
+---   or 'QUARTO_EXECUTE_INFO is unset' in Quarto 1
 --- @usage local repo_url = engine.project_repo_url(doc.meta)
 function M.project_repo_url(meta)
   return project_value(meta, 'repo-url')
@@ -113,7 +137,8 @@ end
 --- Get the site URL of the project: `website.site-url`, else `book.site-url`.
 --- @param meta table|nil The document metadata, used when Quarto gives no `QUARTO_EXECUTE_INFO`
 --- @return string|nil url The URL, or nil when the project sets none
---- @return string|nil reason Why `QUARTO_EXECUTE_INFO` could not be read, as in `metadata.get_project_metadata`
+--- @return string|nil reason Why `QUARTO_EXECUTE_INFO` could not be read, as in `metadata.get_project_metadata`,
+---   or 'QUARTO_EXECUTE_INFO is unset' in Quarto 1
 --- @usage local site_url = engine.project_site_url(doc.meta)
 function M.project_site_url(meta)
   return project_value(meta, 'site-url')
@@ -122,7 +147,8 @@ end
 --- Get the kind of the project: 'book' when it has a `book` map, else 'website' when it has a `website` map.
 --- @param meta table|nil The document metadata, used when Quarto gives no `QUARTO_EXECUTE_INFO`
 --- @return string|nil kind 'book', 'website', or nil for any other project or a single file
---- @return string|nil reason Why `QUARTO_EXECUTE_INFO` could not be read, as in `metadata.get_project_metadata`
+--- @return string|nil reason Why `QUARTO_EXECUTE_INFO` could not be read, as in `metadata.get_project_metadata`,
+---   or 'QUARTO_EXECUTE_INFO is unset' in Quarto 1
 --- @usage local kind = engine.project_kind(doc.meta) or 'default'
 function M.project_kind(meta)
   local website, book, reason = project_maps(meta)

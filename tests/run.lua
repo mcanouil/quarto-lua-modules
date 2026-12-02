@@ -666,6 +666,13 @@ do
     end)
   end
 
+  --- Run `fn` with `quarto.version` set to `version`, then unset it again.
+  local function with_version(version, fn)
+    _G.quarto.version = pandoc.types.Version(version)
+    fn()
+    _G.quarto.version = nil
+  end
+
   --- Check the three project values for one setup, called with `meta`.
   local function project_values(meta, description, repo, site, kind, reason)
     local fns = {
@@ -693,6 +700,10 @@ do
         project_values(nil, 'reads a website from QUARTO_EXECUTE_INFO', 'https://r', 'https://s', 'website')
         project_values(pandoc.Meta({ book = { ['repo-url'] = 'https://m' } }),
           'prefers QUARTO_EXECUTE_INFO to the document metadata', 'https://r', 'https://s', 'website')
+        with_version('2.0.50', function()
+          project_values(pandoc.Meta({ book = { ['repo-url'] = 'https://m' } }),
+            'prefers QUARTO_EXECUTE_INFO to the document metadata on Quarto 2', 'https://r', 'https://s', 'website')
+        end)
       end)
     with_execute_info('{"format":{"metadata":{"book":{"repo-url":"https://b","site-url":"https://bs"}}}}',
       function()
@@ -713,6 +724,21 @@ do
         'reads a book from the document metadata', 'https://b', nil, 'book')
       project_values(pandoc.Meta({ title = 'x' }), 'gives nil outside a project', nil, nil, nil)
       project_values(nil, 'gives nil without QUARTO_EXECUTE_INFO or metadata', nil, nil, nil)
+      with_version('1.8.25', function()
+        project_values(site_meta, 'reports the unset variable on Quarto 1', nil, nil, nil,
+          'QUARTO_EXECUTE_INFO is unset')
+      end)
+      with_version('99.9.9', function()
+        project_values(site_meta, 'treats a 99.9.9 development build as Quarto 1', nil, nil, nil,
+          'QUARTO_EXECUTE_INFO is unset')
+      end)
+      with_version('2.0.50', function()
+        project_values(site_meta, 'reads the document metadata on Quarto 2', 'https://r', 'https://s', 'website')
+      end)
+      with_version('0.47.0', function()
+        project_values(site_meta, 'reads the document metadata for an unknown version',
+          'https://r', 'https://s', 'website')
+      end)
     end)
     with_env('', function()
       project_values(site_meta, 'reads the document metadata when QUARTO_EXECUTE_INFO is empty',
