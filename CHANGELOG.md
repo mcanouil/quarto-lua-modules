@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 2.16.0 (2026-12-02)
+
 - feat: Add `Checker:enabled`, `guard` and `shortcode`, which turn an extension off when its `enabled` option is `false`, and read options from the schema `optionsKey`. Needs Quarto Wizard schema 2.6.0, which `vendor.sh --declare` now pins.
 
 ## 2.15.1 (2026-12-01)
