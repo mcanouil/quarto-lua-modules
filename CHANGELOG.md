@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- feat: Add `Checker:enabled`, `guard` and `shortcode`, which turn an extension off when its `enabled` option is `false`, and read options from the schema `optionsKey`. Needs Quarto Wizard schema 2.6.0, which `vendor.sh --declare` now pins.
+
 ## 2.15.1 (2026-12-01)
 
 - fix: A module loads its siblings outside a Quarto filter, such as in a `quarto pandoc lua` test runner, when its path has a dot, such as `.worktrees/` or `../`. A Quarto filter already loaded them.

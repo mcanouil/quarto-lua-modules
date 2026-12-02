@@ -3,10 +3,10 @@ sources:
   quarto-wizard:
     origin: "https://github.com/mcanouil/quarto-wizard"
     fetch: "{origin}/releases/download/{version}/{file}"
-    version: "2.5.0"
+    version: "2.6.0"
     licence: MIT
     tag-prefix: schema-v
     files:
       schema.lua:
-        sha256: "51031ea174ac88b97feb1f65bded1c89668566b07ed9b1a909bdfca3280a8ae7"
+        sha256: "d92616a811253e1538d22669b59292c63bfee8a795c99fab80e4cbfe6192706e"
         runtime: any

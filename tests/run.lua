@@ -2465,6 +2465,73 @@ do
   end)
 end
 
+io.stdout:write('# extension switch on both engines\n')
+
+do
+  --- Render the `extension-switch` fixture with each engine on the PATH. Its
+  --- filter and its shortcode go through `guard` and `shortcode`, so the
+  --- `enabled` option of the schema `optionsKey` turns both off.
+  local fixture = here .. 'tests/fixtures/extension-switch/'
+  local catalogue = read(here .. 'scripts/sources.list'):match('\nsource quarto%-wizard %S+ %S+ (%S+)')
+  local manifest = read(fixture .. '_extensions/extension-switch/_dependencies.yml')
+  local vendored = manifest:match('quarto%-wizard:.-version: "([^"]+)"')
+  check(catalogue ~= nil and vendored == catalogue,
+    'the extension-switch fixture vendors the validator release the catalogue pins',
+    string.format('catalogue %s, fixture %s', tostring(catalogue), tostring(vendored)))
+
+  local body = 'x {{< switch >}}\n\n{{< switch >}}\n'
+  local function document(front)
+    return '---\ntitle: Switch\nformat: html\nfilters:\n  - extension-switch\n' .. front .. '---\n\n' .. body
+  end
+
+  pandoc.system.with_temporary_directory('extension-switch-both', function(tmp)
+    local extension = tmp .. '/_extensions/extension-switch'
+    assert(os.execute('cp -R ' .. quote(fixture .. '_extensions') .. ' ' .. quote(tmp)),
+      'cannot copy the extension-switch fixture into ' .. tmp)
+    pandoc.system.make_directory(extension .. '/_vendor/quarto-lua-modules', true)
+    assert(os.execute('cp ' .. quote(here .. 'modules') .. '/*.lua '
+      .. quote(extension .. '/_vendor/quarto-lua-modules')), 'cannot copy the modules into ' .. extension)
+    write(tmp .. '/_quarto.yml', 'project:\n  type: default\nrevealjs-switch:\n  enabled: true\n')
+    write(tmp .. '/on.qmd', document(''))
+    write(tmp .. '/off.qmd', document('revealjs-switch:\n  enabled: false\n'))
+
+    for _, engine_name in ipairs({ 'quarto', 'q2' }) do
+      if os.execute(engine_name .. ' --version > /dev/null 2>&1') then
+        local function render(name)
+          local log = tmp .. '/' .. name .. '-' .. engine_name .. '.log'
+          os.remove(tmp .. '/' .. name .. '.html')
+          local ok = os.execute('cd ' .. quote(tmp) .. ' && ' .. engine_name .. ' render '
+            .. name .. '.qmd > ' .. quote(log) .. ' 2>&1')
+          return ok == true, read(log)
+        end
+
+        local ok, log = render('on')
+        check(ok, engine_name .. ' renders a page with the extension on', log:sub(-400))
+        local html = ok and read(tmp .. '/on.html') or ''
+        check(html:find('SWITCH-ON', 1, true) ~= nil,
+          engine_name .. ' runs the filter when `enabled` is `true`', html:sub(-400))
+        check(html:find('SC-ON', 1, true) ~= nil,
+          engine_name .. ' runs the shortcode when `enabled` is `true`', html:sub(-400))
+
+        ok, log = render('off')
+        check(ok, engine_name .. ' renders a page with the extension off, block shortcode included',
+          log:sub(-400))
+        html = ok and read(tmp .. '/off.html') or ''
+        check(html:find('SWITCH-ON', 1, true) == nil,
+          engine_name .. ' skips the filter when a page sets `enabled: false`', html:sub(-400))
+        check(html:find('SC-ON', 1, true) == nil,
+          engine_name .. ' skips the shortcode, inline and in its own block, when a page sets `enabled: false`',
+          html:sub(-400))
+        check(html:find('<p>x', 1, true) ~= nil,
+          engine_name .. ' keeps the page text when the extension is off', html:sub(-400))
+      else
+        io.stdout:write('skip ', engine_name, ' extension switch checks: ', engine_name,
+          ' is not on the PATH\n')
+      end
+    end
+  end)
+end
+
 io.stdout:write('# html\n')
 
 do
