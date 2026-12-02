@@ -829,6 +829,8 @@ end
 --- reported as `misuse` and treated as a list of one table.
 --- A value that is not a table is reported as `misuse` and treated as an
 --- empty list, so only the options table is returned.
+--- An entry of the list that is not a table is reported as `misuse` and
+--- skipped, and the other entries are still wrapped.
 --- @param checker Checker The checker of the extension
 --- @param filters table[] The filter tables of the entry point, in order
 --- @return table[] guarded The options table, then the wrapped tables
@@ -867,12 +869,19 @@ function M.guard(checker, filters)
       end,
     },
   }
-  for _, filter in ipairs(filters) do
-    local copy = {}
-    for key, value in pairs(filter) do
-      copy[key] = type(value) == 'function' and gate(value) or value
+  for position, filter in ipairs(filters) do
+    if type(filter) ~= 'table' then
+      checker:_report('misuse', string.format(
+        'schema-check: `guard` was given a %s at position %d, not a filter table',
+        type(filter), position))
+      checker:_settle()
+    else
+      local copy = {}
+      for key, value in pairs(filter) do
+        copy[key] = type(value) == 'function' and gate(value) or value
+      end
+      guarded[#guarded + 1] = copy
     end
-    guarded[#guarded + 1] = copy
   end
   return guarded
 end

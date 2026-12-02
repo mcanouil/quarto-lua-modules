@@ -1609,6 +1609,17 @@ do
     equal(#guarded, 1, 'guard returns only the options table for a value that is not a table')
   end
 
+  -- A handler given in place of a filter table is skipped and reported, and
+  -- the tables around it are still wrapped.
+  do
+    local checker = switch_checker(true)
+    local ok, guarded = pcall(check_mod.guard, checker, { function() end, { Str = to_y } })
+    check(ok, 'guard does not raise on an entry that is not a table', tostring(guarded))
+    equal(#recorded, 1, 'guard reports an entry that is not a table')
+    equal(recorded[1] and recorded[1].level, 'error', 'an entry that is not a table is a misuse error')
+    equal(ok and #guarded, 2, 'guard skips an entry that is not a table and keeps the rest')
+  end
+
   do
     local seen = false
     guarded_text(switch_checker(true), {
@@ -2539,6 +2550,8 @@ do
           html:sub(-400))
         check(html:find('<p>x', 1, true) ~= nil,
           engine_name .. ' keeps the page text when the extension is off', html:sub(-400))
+        check(not html:find('<p>%s*</p>'),
+          engine_name .. ' leaves no empty paragraph where a block shortcode was', html:sub(-400))
       else
         io.stdout:write('skip ', engine_name, ' extension switch checks: ', engine_name,
           ' is not on the PATH\n')

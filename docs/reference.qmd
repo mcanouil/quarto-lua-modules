@@ -246,7 +246,7 @@ Two functions turn the extension off when `enabled` resolves to `false`, from th
 
 | Function | Returns | What it does |
 | --- | --- | --- |
-| `guard(checker, filters)` | table | Takes the filter tables of an entry point. Returns a list that starts with a `Meta` table, which calls `checker:options`, and then holds a copy of each table, with every handler wrapped. A wrapped handler returns nothing when the extension is off, so the element stays as it is. A single filter table or a value that is not a table is reported as `misuse`. A first argument that is not a checker raises an error. |
+| `guard(checker, filters)` | table | Takes the filter tables of an entry point. Returns a list that starts with a `Meta` table, which calls `checker:options`, and then holds a copy of each table, with every handler wrapped. A wrapped handler returns nothing when the extension is off, so the element stays as it is. A single filter table or a value that is not a table is reported as `misuse`. An entry of the list that is not a table is reported as `misuse` and skipped. A first argument that is not a checker raises an error. |
 | `shortcode(checker, handler)` | function | Wraps a shortcode handler. When the extension is off, it returns empty inlines and logs nothing. This also holds for a shortcode alone in its own paragraph. A handler that is not a function is reported as `misuse`, and the shortcode then returns empty inlines. A first argument that is not a checker raises an error. |
 
 : Functions of `schema-check.lua` that read `enabled`. {.striped .hover tbl-colwidths="[38,15,47]"}
