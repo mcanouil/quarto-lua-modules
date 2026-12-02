@@ -838,6 +838,44 @@ local function new_switch(checker)
   end
 end
 
+--- Read the handler names that `guard` leaves ungated.
+--- @param checker Checker The checker of the extension
+--- @param options table|nil The options given to `guard`
+--- @return table<string, boolean> ungated The names, as a set
+local function read_ungated(checker, options)
+  local function misuse(message)
+    checker:_report('misuse', message)
+    checker:_settle()
+  end
+
+  local ungated = {}
+  if options == nil then
+    return ungated
+  end
+  if type(options) ~= 'table' then
+    misuse('schema-check: `guard` was given options of type ' .. type(options) .. ', not a table')
+    return ungated
+  end
+  if options.ungated == nil then
+    return ungated
+  end
+  if type(options.ungated) ~= 'table' then
+    misuse('schema-check: `guard` was given `ungated` of type '
+      .. type(options.ungated) .. ', not a list of handler names')
+    return ungated
+  end
+  for position, name in ipairs(options.ungated) do
+    if type(name) == 'string' then
+      ungated[name] = true
+    else
+      misuse(string.format(
+        'schema-check: `guard` was given a %s at position %d of `ungated`, not a handler name',
+        type(name), position))
+    end
+  end
+  return ungated
+end
+
 --- Wrap the filter tables of an entry point so they run only when the
 --- extension is switched on for the document.
 ---
@@ -884,30 +922,7 @@ function M.guard(checker, filters, options)
     filters = { filters }
   end
 
-  local ungated = {}
-  if options ~= nil and type(options) ~= 'table' then
-    checker:_report('misuse', 'schema-check: `guard` was given options of type '
-      .. type(options) .. ', not a table')
-    checker:_settle()
-  elseif options ~= nil and options.ungated ~= nil then
-    if type(options.ungated) ~= 'table' then
-      checker:_report('misuse', 'schema-check: `guard` was given `ungated` of type '
-        .. type(options.ungated) .. ', not a list of handler names')
-      checker:_settle()
-    else
-      for position, name in ipairs(options.ungated) do
-        if type(name) == 'string' then
-          ungated[name] = true
-        else
-          checker:_report('misuse', string.format(
-            'schema-check: `guard` was given a %s at position %d of `ungated`, not a handler name',
-            type(name), position))
-          checker:_settle()
-        end
-      end
-    end
-  end
-
+  local ungated = read_ungated(checker, options)
   local switch = new_switch(checker)
   -- The handler is called in tail position, so every value it returns, such
   -- as the `false` of a topdown walk, reaches Pandoc.
