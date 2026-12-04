@@ -54,9 +54,6 @@ function M.filter(prefix)
   --- @type table<string, boolean> Names already reported.
   local reported = {}
 
-  --- @type table<string, integer> Images checked with their figure, by source.
-  local covered = {}
-
   local function name_of(identifier, source)
     return identifier ~= '' and identifier or source
   end
@@ -78,20 +75,16 @@ function M.filter(prefix)
     local float_alt = figure.attributes and figure.attributes['fig-alt']
     walkable:walk({
       Image = function(image)
-        covered[image.src] = (covered[image.src] or 0) + 1
         if float_alt == nil or float_alt == '' then
           check(image, name_of(figure.identifier, image.src))
         end
       end,
     })
-    return nil
+    -- The figure checked its images, so the walk skips them.
+    return nil, false
   end
 
   local function check_image(image)
-    if (covered[image.src] or 0) > 0 then
-      covered[image.src] = covered[image.src] - 1
-      return nil
-    end
     check(image, name_of(image.identifier, image.src))
     return nil
   end

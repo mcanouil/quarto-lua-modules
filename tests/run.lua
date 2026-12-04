@@ -383,6 +383,42 @@ do
   equal(filter.traverse, 'topdown', 'the filter walks top down, so a figure is seen before its image')
   local ok = pcall(alt.filter, '')
   equal(ok, false, 'filter raises without a prefix')
+
+  local recorded = {}
+  local previous = _G.quarto
+  _G.quarto = { log = { warning = function(m) recorded[#recorded + 1] = m end } }
+  local function figure(id, attrs, ...)
+    return pandoc.Figure(pandoc.Plain({ ... }), { pandoc.Str('cap') }, pandoc.Attr(id, {}, attrs or {}))
+  end
+  local function run(...)
+    recorded = {}
+    pandoc.Pandoc({ ... }):walk(alt.filter('my-ext'))
+    return recorded
+  end
+
+  local result = run(figure('fig-a', nil, pandoc.Image({}, 'a.png')))
+  equal(#result, 1, 'a figure with no alt text warns once')
+  equal(result[1], '[my-ext] Figure "fig-a" has no alt text. Add fig-alt.', 'the warning names the figure')
+  equal(#run(figure('fig-a', { ['fig-alt'] = 'A plot' }, pandoc.Image({}, 'a.png'))), 0,
+    'a figure with fig-alt does not warn')
+  result = run(pandoc.Para({ pandoc.Image({}, 'b.png') }))
+  equal(#result, 1, 'a bare image with no alt text warns once')
+  equal(result[1]:find('"b.png"', 1, true) ~= nil, true, 'the warning names the image source')
+  equal(#run(pandoc.Para({ pandoc.Image({}, 'b.png'), pandoc.Image({}, 'b.png') })), 1,
+    'the same image name is reported once')
+  result = run(
+    figure('fig-parent', nil, pandoc.Image({}, 'c.png')),
+    pandoc.Para({ pandoc.Image({}, 'c.png') }))
+  equal(#result, 2, 'an image after a figure with the same source is still checked')
+  local parent = pandoc.Figure(
+    pandoc.Blocks({ figure('fig-a', nil, pandoc.Image({}, 'd.png')), figure('fig-b', nil, pandoc.Image({}, 'e.png')) }),
+    { pandoc.Str('cap') }, pandoc.Attr('fig-parent'))
+  result = run(parent, pandoc.Para({ pandoc.Image({}, 'd.png') }))
+  local names = table.concat(result, '\n')
+  equal(#result, 2, 'a nested figure is reported once, and the later image is still checked')
+  equal(names:find('"fig-parent"', 1, true) ~= nil and names:find('"d.png"', 1, true) ~= nil, true,
+    'the warnings name the outer figure and the later image')
+  _G.quarto = previous
 end
 
 io.stdout:write('# pandoc-helpers\n')
