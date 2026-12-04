@@ -10,6 +10,18 @@ Load a module with the path in [Vendoring](vendoring.qmd), and call its function
 A module that loads a sibling needs that sibling copied too.
 The table at the top of [Vendoring](vendoring.qmd#copy-the-modules-a-module-needs) lists them.
 
+## alt-text.lua
+
+Warns about figures and images that have no alt text.
+
+| Function | Returns | What it does |
+| --- | --- | --- |
+| `has_alt(image)` | `boolean` | Tells whether the image sets `fig-alt` or `alt`, or has a description. |
+| `message(name, prefix)` | `string` | Builds the warning for a figure or image, with the extension name in brackets. |
+| `filter(prefix)` | `table` | Returns a Pandoc filter with `Figure`, `FloatRefTarget` and `Image` handlers. It warns once for each figure or image with no alt text. |
+
+: Functions of `alt-text.lua`. {.striped .hover tbl-colwidths="[30,15,55]"}
+
 ## colour.lua
 
 Converts CSS colours to HTML hex, and reads the colour an attribute sets.
@@ -27,6 +39,8 @@ Converts CSS colours to HTML hex, and reads the colour an attribute sets.
 | `get_colour(attrs, default)` | `string` or `nil` | Reads `colour` from the attributes, then `color`, and returns `default` when neither is set. |
 | `is_custom_colour(colour)` | `boolean` | Tells whether the value is a custom colour rather than a named one. Use it to choose between a class and an inline style. |
 | `hue_to_rgb(p, q, t)` | `number` | A helper for `HSL_to_HTML`, which returns one RGB component. |
+| `luminance(hex)` | `number` | Computes the WCAG relative luminance of a hex colour with three or six digits, from 0 (black) to 1 (white). Raises an error for a value that is not hex. |
+| `contrast_ratio(first, second)` | `number` | Computes the WCAG contrast ratio of two hex colours, from 1 to 21. The result is the same in either order. |
 
 : Functions of `colour.lua`. {.striped .hover tbl-colwidths="[30,15,55]"}
 

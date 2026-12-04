@@ -96,9 +96,10 @@ end
 --- Every function a module exports, so a new one cannot be added untested
 --- without this list disagreeing with the module.
 local EXPECTED = {
+  ['alt-text'] = { 'has_alt', 'message', 'filter' },
   colour = { 'is_named_colour', 'expand_hex_colour', 'RGB_to_HTML', 'RGBPercent_to_HTML',
     'hue_to_rgb', 'HSL_to_HTML', 'HWB_to_HTML', 'named_to_HTML', 'to_html', 'get_colour',
-    'is_custom_colour' },
+    'is_custom_colour', 'luminance', 'contrast_ratio' },
   ['content-extraction'] = { 'extract_section', 'remove_sections', 'extract_div', 'find_block', 'protect_headers',
     'parse_sections', 'extract_code_metadata' },
   git = { 'get_repository' },
@@ -352,6 +353,74 @@ do
   returns('a CSS colour name is recognised', true, colour.is_named_colour, 'red')
   returns('an invented name is not a colour', false, colour.is_named_colour, 'notacolour')
   returns('to_html passes a hex colour through', '#336699', colour.to_html, '#336699', 'hex')
+  returns('white has luminance 1', 1, colour.luminance, '#ffffff')
+  returns('black has luminance 0', 0, colour.luminance, '#000')
+  returns('black on white has ratio 21', 21, colour.contrast_ratio, '#000000', '#ffffff')
+  returns('the ratio is the same in either order', 21, colour.contrast_ratio, '#ffffff', '#000000')
+  equal(string.format('%.2f', colour.contrast_ratio('#767676', '#ffffff')), '4.54',
+    'grey 767676 on white is 4.54, just over AA')
+  equal(string.format('%.6f', colour.luminance('#0a0a0a')), string.format('%.6f', 10 / 255 / 12.92),
+    'channel 10 sits under the 0.04045 threshold')
+  local ok, err = pcall(colour.luminance, 'red')
+  equal(ok, false, 'luminance raises on a colour name')
+  equal(tostring(err):find('not a hex colour', 1, true) ~= nil, true, 'the error says the colour is not hex')
+end
+
+io.stdout:write('# alt-text\n')
+
+do
+  local alt = modules['alt-text']
+  returns('an image with fig-alt has alt text', true, alt.has_alt,
+    pandoc.Image({}, 'a.png', '', pandoc.Attr('', {}, { ['fig-alt'] = 'A plot' })))
+  returns('an image with a description has alt text', true, alt.has_alt, pandoc.Image('A cat', 'cat.png'))
+  returns('an image with an empty alt has no alt text', false, alt.has_alt,
+    pandoc.Image({}, 'a.png', '', pandoc.Attr('', {}, { alt = '' })))
+  returns('the message names the extension and the figure',
+    '[my-ext] Figure "fig-plot" has no alt text. Add fig-alt.', alt.message, 'fig-plot', 'my-ext')
+  local filter = alt.filter('my-ext')
+  equal(type(filter.Figure) == 'function' and type(filter.Image) == 'function', true,
+    'filter returns Figure and Image handlers')
+  equal(filter.traverse, 'topdown', 'the filter walks top down, so a figure is seen before its image')
+  local ok = pcall(alt.filter, '')
+  equal(ok, false, 'filter raises without a prefix')
+
+  local recorded = {}
+  local previous = _G.quarto
+  _G.quarto = { log = { warning = function(m) recorded[#recorded + 1] = m end } }
+  local function figure(id, attrs, ...)
+    return pandoc.Figure(pandoc.Plain({ ... }), { pandoc.Str('cap') }, pandoc.Attr(id, {}, attrs or {}))
+  end
+  local function run(...)
+    recorded = {}
+    pandoc.Pandoc({ ... }):walk(alt.filter('my-ext'))
+    return recorded
+  end
+
+  local result = run(figure('fig-a', nil, pandoc.Image({}, 'a.png')))
+  equal(#result, 1, 'a figure with no alt text warns once')
+  equal(result[1], '[my-ext] Figure "fig-a" has no alt text. Add fig-alt.', 'the warning names the figure')
+  equal(#run(figure('fig-a', { ['fig-alt'] = 'A plot' }, pandoc.Image({}, 'a.png'))), 0,
+    'a figure with fig-alt does not warn')
+  result = run(pandoc.Para({ pandoc.Image({}, 'b.png') }))
+  equal(#result, 1, 'a bare image with no alt text warns once')
+  equal(result[1]:find('"b.png"', 1, true) ~= nil, true, 'the warning names the image source')
+  equal(#run(pandoc.Para({ pandoc.Image({}, 'b.png'), pandoc.Image({}, 'b.png') })), 1,
+    'the same image name is reported once')
+  result = run(
+    figure('fig-parent', nil, pandoc.Image({}, 'c.png')),
+    pandoc.Para({ pandoc.Image({}, 'c.png') }))
+  equal(#result, 2, 'an image after a figure with the same source is still checked')
+  local parent = pandoc.Figure(
+    pandoc.Blocks({ figure('fig-a', nil, pandoc.Image({}, 'd.png')), figure('fig-b', nil, pandoc.Image({}, 'e.png')) }),
+    { pandoc.Str('cap') }, pandoc.Attr('fig-parent'))
+  result = run(parent, pandoc.Para({ pandoc.Image({}, 'd.png') }))
+  local names = table.concat(result, '\n')
+  equal(#result, 3, 'each nested figure and the later image are reported')
+  equal(names:find('"fig-a"', 1, true) ~= nil and names:find('"fig-b"', 1, true) ~= nil
+    and names:find('"d.png"', 1, true) ~= nil, true, 'the warnings name each subfigure and the later image')
+  local nameless = { src = 'f.png', attributes = {}, caption = {} }
+  equal(pcall(alt.filter('my-ext').Image, nameless), true, 'an image with no identifier is named by its source')
+  _G.quarto = previous
 end
 
 io.stdout:write('# pandoc-helpers\n')

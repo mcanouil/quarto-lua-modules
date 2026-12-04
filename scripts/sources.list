@@ -26,6 +26,7 @@
 # @author Mickaël Canouil
 
 source quarto-lua-modules https://github.com/mcanouil/quarto-lua-modules {origin}/releases/download/{version}/{file} 2.18.0 MIT -
+file quarto-lua-modules alt-text.lua
 file quarto-lua-modules colour.lua
 file quarto-lua-modules content-extraction.lua
 file quarto-lua-modules embedded.lua

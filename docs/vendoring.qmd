@@ -38,7 +38,7 @@ Copy the sibling with it, or the filter fails at render time with `module ... no
 | `paths.lua` | `string.lua` |
 | `pandoc-helpers.lua` | `string.lua` |
 | `schema-check.lua` | `string.lua`, `logging.lua` |
-| `colour.lua`, `embedded.lua`, `git.lua`, `logging.lua`, `lookup.lua`, `string.lua` | nothing |
+| `alt-text.lua`, `colour.lua`, `embedded.lua`, `git.lua`, `logging.lua`, `lookup.lua`, `string.lua` | nothing |
 
 : Sibling modules each module loads. {.striped .hover tbl-colwidths="[45,55]"}
 
