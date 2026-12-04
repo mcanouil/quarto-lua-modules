@@ -57,6 +57,10 @@ function M.filter(prefix)
   --- @type table<string, integer> Images checked with their figure, by source.
   local covered = {}
 
+  local function name_of(identifier, source)
+    return identifier ~= '' and identifier or source
+  end
+
   local function check(image, name)
     if M.has_alt(image) or reported[name] then
       return
@@ -76,7 +80,7 @@ function M.filter(prefix)
       Image = function(image)
         covered[image.src] = (covered[image.src] or 0) + 1
         if float_alt == nil or float_alt == '' then
-          check(image, figure.identifier ~= '' and figure.identifier or image.src)
+          check(image, name_of(figure.identifier, image.src))
         end
       end,
     })
@@ -88,7 +92,7 @@ function M.filter(prefix)
       covered[image.src] = covered[image.src] - 1
       return nil
     end
-    check(image, image.identifier ~= '' and image.identifier or image.src)
+    check(image, name_of(image.identifier, image.src))
     return nil
   end
 
