@@ -66,24 +66,27 @@ function M.filter(prefix)
     quarto.log.warning(M.message(name, prefix))
   end
 
-  local function check_figure(figure)
+  local check_figure
+
+  --- Check the images of a float. A nested float is checked under its own name.
+  function check_figure(figure)
     local content = figure.content
-    if content == nil then
-      return nil
+    local float_alt = figure.attributes and figure.attributes['fig-alt']
+    if content == nil or (float_alt ~= nil and float_alt ~= '') then
+      return nil, false
     end
     local walkable = pandoc.utils.type(content) == 'Blocks' and pandoc.Div(content) or content
-    local float_alt = figure.attributes and figure.attributes['fig-alt']
     walkable:walk({
+      traverse = 'topdown',
+      Figure = check_figure,
+      FloatRefTarget = check_figure,
       Image = function(image)
-        if float_alt == nil or float_alt == '' then
-          check(image, name_of(figure.identifier, image.src))
-        end
+        check(image, name_of(figure.identifier, image.src))
       end,
     })
-    -- The figure checked its images, so the walk skips them.
+    -- The float checked its images, so the main walk skips them.
     return nil, false
   end
-
   local function check_image(image)
     check(image, name_of(image.identifier, image.src))
     return nil

@@ -359,8 +359,8 @@ do
   returns('the ratio is the same in either order', 21, colour.contrast_ratio, '#ffffff', '#000000')
   equal(string.format('%.2f', colour.contrast_ratio('#767676', '#ffffff')), '4.54',
     'grey 767676 on white is 4.54, just over AA')
-  equal(string.format('%.4f', colour.luminance('#0b0b0b')), string.format('%.4f', 11 / 255 / 12.92),
-    'channel 11 sits under the 0.04045 threshold')
+  equal(string.format('%.6f', colour.luminance('#0a0a0a')), string.format('%.6f', 10 / 255 / 12.92),
+    'channel 10 sits under the 0.04045 threshold')
   local ok, err = pcall(colour.luminance, 'red')
   equal(ok, false, 'luminance raises on a colour name')
   equal(tostring(err):find('not a hex colour', 1, true) ~= nil, true, 'the error says the colour is not hex')
@@ -415,9 +415,9 @@ do
     { pandoc.Str('cap') }, pandoc.Attr('fig-parent'))
   result = run(parent, pandoc.Para({ pandoc.Image({}, 'd.png') }))
   local names = table.concat(result, '\n')
-  equal(#result, 2, 'a nested figure is reported once, and the later image is still checked')
-  equal(names:find('"fig-parent"', 1, true) ~= nil and names:find('"d.png"', 1, true) ~= nil, true,
-    'the warnings name the outer figure and the later image')
+  equal(#result, 3, 'each nested figure and the later image are reported')
+  equal(names:find('"fig-a"', 1, true) ~= nil and names:find('"fig-b"', 1, true) ~= nil
+    and names:find('"d.png"', 1, true) ~= nil, true, 'the warnings name each subfigure and the later image')
   _G.quarto = previous
 end
 
