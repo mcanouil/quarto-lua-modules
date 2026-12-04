@@ -418,6 +418,8 @@ do
   equal(#result, 3, 'each nested figure and the later image are reported')
   equal(names:find('"fig-a"', 1, true) ~= nil and names:find('"fig-b"', 1, true) ~= nil
     and names:find('"d.png"', 1, true) ~= nil, true, 'the warnings name each subfigure and the later image')
+  local nameless = { src = 'f.png', attributes = {}, caption = {} }
+  equal(pcall(alt.filter('my-ext').Image, nameless), true, 'an image with no identifier is named by its source')
   _G.quarto = previous
 end
 
