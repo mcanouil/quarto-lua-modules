@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- fix: `git.get_repository` reads the remote of the repository that holds the document, not the one that holds the working directory of the render. Quarto 2 does not change the working directory to the document directory. `git.lua` now needs `engine.lua` beside it.
+
 ## 2.19.0 (2026-12-04)
 
 - feat: Add `colour.luminance` and `colour.contrast_ratio`, which compute the WCAG relative luminance and contrast ratio of hex colours.

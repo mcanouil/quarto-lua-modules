@@ -115,10 +115,11 @@ end
 ## git.lua
 
 Reads the Git repository the document is in.
+It needs `engine.lua` (and so `metadata.lua`, `string.lua` and `logging.lua`).
 
 | Function | Returns | What it does |
 | --- | --- | --- |
-| `get_repository()` | `string` or `nil` | Returns `owner/repo`, read from the `origin` remote, or `nil` when there is none. |
+| `get_repository()` | `string` or `nil` | Returns `owner/repo`, read from the `origin` remote of the repository that holds the document, or `nil` when there is none. |
 
 : Functions of `git.lua`. {.striped .hover tbl-colwidths="[30,15,55]"}
 

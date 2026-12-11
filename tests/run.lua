@@ -199,7 +199,7 @@ do
     end
     handle:close()
   end
-  check(#with_siblings == 7, 'seven modules load a sibling', table.concat(with_siblings, ', '))
+  check(#with_siblings == 8, 'eight modules load a sibling', table.concat(with_siblings, ', '))
   pandoc.system.with_temporary_directory('lua-modules', function(tmp)
     local project = tmp .. '/with space'
     local vendor = project .. '/_extensions/probe/_vendor/quarto-lua-modules'
@@ -950,6 +950,36 @@ do
   os.getenv = previous_getenv
   _G.quarto = previous_quarto
   check(ok, 'the engine checks ran without raising', err)
+end
+
+io.stdout:write('# git\n')
+
+do
+  -- Quarto 2 keeps the working directory of the process, so the tests run
+  -- from this repository and check that the remote comes from the repository
+  -- that holds the document instead.
+  local git = load_module('git')
+  local previous_quarto = _G.quarto
+  local ok, err = pcall(function()
+    pandoc.system.with_temporary_directory('git', function(tmp)
+      local repo = tmp .. "/doc's repo"
+      local plain = tmp .. '/no-repo'
+      pandoc.system.make_directory(repo, true)
+      pandoc.system.make_directory(plain, true)
+      assert(os.execute('git -C ' .. quote(repo) .. ' init -q && git -C ' .. quote(repo)
+        .. ' remote add origin https://github.com/example/doc-repo.git'), 'cannot create the test repository')
+
+      _G.quarto = { doc = { input_file = repo .. '/doc.qmd' } }
+      returns('`git.get_repository` reads the remote of the repository that holds the document',
+        'example/doc-repo', git.get_repository)
+
+      _G.quarto = { doc = { input_file = plain .. '/doc.qmd' } }
+      returns('`git.get_repository` gives nil for a document outside a repository',
+        nil, git.get_repository)
+    end)
+  end)
+  _G.quarto = previous_quarto
+  check(ok, 'the git checks ran without raising', err)
 end
 
 io.stdout:write('# engine on both engines\n')
