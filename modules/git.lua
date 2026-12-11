@@ -6,6 +6,32 @@
 
 local M = {}
 
+--- Load a sibling module from the same directory as this file.
+--- @param filename string The sibling module filename (e.g., 'string.lua')
+--- @return table The loaded module
+local function load_sibling(filename)
+  local name = filename:gsub('%.lua$', '')
+  if not (debug and debug.getinfo) then
+    -- q2 has no `debug` library, and its `require` looks in the directory of
+    -- the module being loaded first.
+    return require(name)
+  end
+  local source = debug.getinfo(1, 'S').source:sub(2)
+  local dir = source:match('(.*[/\\])') or ''
+  -- Outside a Quarto filter, which adds a searcher for absolute paths,
+  -- `require` reads each dot of a module name as a directory separator, so
+  -- it cannot load from a path such as `.worktrees/` or `../`. The module is
+  -- kept under the key that `require` uses, so a consumer that requires it
+  -- shares the same instance.
+  local key = dir .. name
+  if package.loaded[key] == nil then
+    package.loaded[key] = dofile(dir .. filename)
+  end
+  return package.loaded[key]
+end
+
+local engine = load_sibling('engine.lua')
+
 -- ============================================================================
 -- GIT REPOSITORY UTILITIES
 -- ============================================================================
@@ -18,17 +44,24 @@ local function is_empty(s)
 end
 
 --- Get repository name from git remote origin URL
---- Executes shell command to extract repository name from git remote
+--- Reads the remote of the repository that holds the document being rendered.
+--- Quarto 2 keeps the working directory of the process, so git runs in
+--- `engine.document_dir()`, and in the working directory only when that gives
+--- no directory.
 --- @return string|nil The repository name (e.g., "owner/repo") or nil if not found
 --- @usage local repo = M.get_repository()
 function M.get_repository()
   local is_windows = package.config:sub(1, 1) == '\\'
+  local dir = engine.document_dir()
   local remote_repository_command
 
   if is_windows then
-    remote_repository_command = "(git remote get-url origin) -replace '.*[:/](.+?)(\\.git)?$', '$1'"
+    local git_dir = dir and (' -C "' .. dir .. '"') or ''
+    remote_repository_command = "(git" .. git_dir .. " remote get-url origin) -replace '.*[:/](.+?)(\\.git)?$', '$1'"
   else
-    remote_repository_command = "git remote get-url origin 2>/dev/null | sed -E 's|.*[:/]([^/]+/[^/.]+)(\\.git)?$|\\1|'"
+    local git_dir = dir and (" -C '" .. dir:gsub("'", "'\\''") .. "'") or ''
+    remote_repository_command = "git" .. git_dir
+      .. " remote get-url origin 2>/dev/null | sed -E 's|.*[:/]([^/]+/[^/.]+)(\\.git)?$|\\1|'"
   end
 
   local handle = io.popen(remote_repository_command)

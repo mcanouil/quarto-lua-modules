@@ -118,7 +118,7 @@ Reads the Git repository the document is in.
 
 | Function | Returns | What it does |
 | --- | --- | --- |
-| `get_repository()` | `string` or `nil` | Returns `owner/repo`, read from the `origin` remote, or `nil` when there is none. |
+| `get_repository()` | `string` or `nil` | Returns `owner/repo`, read from the `origin` remote of the repository that holds the document, or `nil` when there is none. The working directory of the render is used only when `engine.document_dir()` gives no directory. |
 
 : Functions of `git.lua`. {.striped .hover tbl-colwidths="[30,15,55]"}
 

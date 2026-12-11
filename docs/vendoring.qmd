@@ -33,12 +33,13 @@ Copy the sibling with it, or the filter fails at render time with `module ... no
 | --- | --- |
 | `content-extraction.lua` | `string.lua`, `html.lua` |
 | `engine.lua` | `metadata.lua` (and so `string.lua`, `logging.lua`) |
+| `git.lua` | `engine.lua` (and so `metadata.lua`, `string.lua`, `logging.lua`) |
 | `html.lua` | `string.lua` |
 | `metadata.lua` | `string.lua`, `logging.lua` |
 | `paths.lua` | `string.lua` |
 | `pandoc-helpers.lua` | `string.lua` |
 | `schema-check.lua` | `string.lua`, `logging.lua` |
-| `alt-text.lua`, `colour.lua`, `embedded.lua`, `git.lua`, `logging.lua`, `lookup.lua`, `string.lua` | nothing |
+| `alt-text.lua`, `colour.lua`, `embedded.lua`, `logging.lua`, `lookup.lua`, `string.lua` | nothing |
 
 : Sibling modules each module loads. {.striped .hover tbl-colwidths="[45,55]"}
 
