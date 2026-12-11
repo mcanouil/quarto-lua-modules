@@ -115,6 +115,7 @@ end
 ## git.lua
 
 Reads the Git repository the document is in.
+It needs `engine.lua` (and so `metadata.lua`, `string.lua` and `logging.lua`).
 
 | Function | Returns | What it does |
 | --- | --- | --- |
