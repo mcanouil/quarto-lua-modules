@@ -53,14 +53,18 @@ end
 function M.get_repository()
   local is_windows = package.config:sub(1, 1) == '\\'
   local dir = engine.document_dir()
-  local remote_repository_command
+  local git = 'git'
+  if dir and is_windows then
+    git = 'git -C "' .. dir .. '"'
+  elseif dir then
+    git = "git -C '" .. dir:gsub("'", "'\\''") .. "'"
+  end
 
+  local remote_repository_command
   if is_windows then
-    local git_dir = dir and (' -C "' .. dir .. '"') or ''
-    remote_repository_command = "(git" .. git_dir .. " remote get-url origin) -replace '.*[:/](.+?)(\\.git)?$', '$1'"
+    remote_repository_command = "(" .. git .. " remote get-url origin) -replace '.*[:/](.+?)(\\.git)?$', '$1'"
   else
-    local git_dir = dir and (" -C '" .. dir:gsub("'", "'\\''") .. "'") or ''
-    remote_repository_command = "git" .. git_dir
+    remote_repository_command = git
       .. " remote get-url origin 2>/dev/null | sed -E 's|.*[:/]([^/]+/[^/.]+)(\\.git)?$|\\1|'"
   end
 

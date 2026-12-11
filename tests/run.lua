@@ -960,13 +960,6 @@ do
   -- that holds the document instead.
   local git = load_module('git')
   local previous_quarto = _G.quarto
-  local previous_getenv = os.getenv
-  os.getenv = function(name)
-    if name == 'QUARTO_DOCUMENT_PATH' then
-      return nil
-    end
-    return previous_getenv(name)
-  end
   local ok, err = pcall(function()
     pandoc.system.with_temporary_directory('git', function(tmp)
       local repo = tmp .. "/doc's repo"
@@ -985,7 +978,6 @@ do
         nil, git.get_repository)
     end)
   end)
-  os.getenv = previous_getenv
   _G.quarto = previous_quarto
   check(ok, 'the git checks ran without raising', err)
 end
