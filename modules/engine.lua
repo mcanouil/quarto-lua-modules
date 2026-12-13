@@ -420,12 +420,17 @@ end
 
 --- Tell whether the document has a brand.
 --- A brand comes from the `brand` metadata, or from a `_brand.yml` file or a
---- `_brand/` directory in the project directory.
+--- `_brand/` directory in the project directory. `brand: false` turns the
+--- brand off, so it gives false whatever the project has.
 --- @param meta table|nil The document metadata
 --- @return boolean has_brand
 --- @usage if engine.document_has_brand(doc.meta) then ... end
 function M.document_has_brand(meta)
-  if meta ~= nil and meta['brand'] ~= nil then
+  local brand = meta and meta['brand']
+  if brand == false then
+    return false
+  end
+  if brand ~= nil then
     return true
   end
   local dir = quarto_field('project', 'directory')

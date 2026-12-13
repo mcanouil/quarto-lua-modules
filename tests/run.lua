@@ -1064,6 +1064,8 @@ do
       pandoc.system.make_directory(tmp .. '/_brand')
       returns('`engine.document_has_brand` is true with a project _brand directory', true,
         engine.document_has_brand, pandoc.Meta({}))
+      returns('`engine.document_has_brand` is false when the metadata sets brand to false', false,
+        engine.document_has_brand, pandoc.Meta({ brand = false }))
     end)
     _G.quarto = {}
     returns('`engine.document_has_brand` is false without a project directory', false,
