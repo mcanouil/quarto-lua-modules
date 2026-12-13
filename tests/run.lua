@@ -3599,6 +3599,12 @@ do
     check(not bad_ok and tostring(bad):find('before', 1, true) ~= nil,
       'a `before` option that is not a list stops with a message that names it', tostring(bad))
 
+    for _, wrong in ipairs({ { 'code-window.lua' }, { {} } }) do
+      local wrong_ok, wrong_err = pcall(embedded.load, 'veil', entry, { before = wrong })
+      check(not wrong_ok and tostring(wrong_err):find('before', 1, true) ~= nil,
+        'a `before` name that is not a bare filter name stops with a message that names it', tostring(wrong_err))
+    end
+
     -- A bundled extension that also gives a Reveal.js plugin or a shortcode
     -- can end up split: the Lua of one copy with the plugin or the shortcode
     -- of the other. The options make `load` warn about it.

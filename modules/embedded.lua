@@ -390,7 +390,8 @@ end
 --- of the copy would run with the bundled filter.
 --- With `options.before`, a list of filter names such as `{ 'code-window' }`
 --- that the bundled filter runs before, `load` warns when the project copy
---- runs after one of them.
+--- runs after one of them. The check reads the `entryPoints` of the filter
+--- list, where Quarto puts every filter of the page with its `at:` stage.
 --- No check runs without a filter list from Quarto.
 --- @param name string The extension name to look for in the project, such as `veil`
 --- @param file string The absolute path of the bundled entry, in a folder named `name`
@@ -407,6 +408,12 @@ function M.load(name, file, options)
   if options.before ~= nil and type(options.before) ~= 'table' then
     error('[embedded] The `before` option of ' .. name .. ' must be a list of filter names, such as' ..
       " { 'code-window' }, but was a " .. type(options.before) .. '.')
+  end
+  for _, filter_name in ipairs(options.before or {}) do
+    if type(filter_name) ~= 'string' or filter_name:match('%.lua$') then
+      error('[embedded] The `before` option of ' .. name .. ' must list filter names without `.lua`,' ..
+        " such as { 'code-window' }, but has " .. tostring(filter_name) .. '.')
+    end
   end
   local copy = find_project_copy(name)
   local check
