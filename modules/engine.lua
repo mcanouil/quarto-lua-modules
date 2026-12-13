@@ -12,6 +12,11 @@
 --- Known limit: Quarto 1 does not set `QUARTO_EXECUTE_INFO` for a page that it
 --- takes from the freeze cache, so the `project_*` functions give no value
 --- there in Quarto 1. They give the reason 'QUARTO_EXECUTE_INFO is unset'.
+---
+--- The functions under QUARTO 2 ROUTES use an API that Quarto 2 does not have
+--- yet. They use the Quarto 1 API when it exists, and a fallback when it does
+--- not. A fallback that gives less returns a reason as its last value, so the
+--- extension can warn with its own name.
 
 local M = {}
 
@@ -276,6 +281,226 @@ function M.is_output(kind)
     return check() == true
   end
   return formats[FORMAT] == true
+end
+
+-- ============================================================================
+-- QUARTO 2 ROUTES
+-- ============================================================================
+
+--- Get a value from the `quarto` global by a path of keys.
+--- @param ... string The keys, for example 'doc', 'pdf_engine'
+--- @return any value The value, or nil when a key on the path is missing
+local function quarto_field(...)
+  local value = quarto
+  for _, key in ipairs({ ... }) do
+    if type(value) ~= 'table' then
+      return nil
+    end
+    value = value[key]
+  end
+  return value
+end
+
+--- Tell whether a file or a directory exists.
+--- @param path string The path to test
+--- @return boolean exists
+local function path_exists(path)
+  local handle = io.open(path, 'r')
+  if handle ~= nil then
+    handle:close()
+    return true
+  end
+  return (pcall(pandoc.system.list_directory, path))
+end
+
+--- Parse Markdown into blocks.
+--- Quarto 1 has `quarto.utils.string_to_blocks`, which also processes Quarto
+--- constructs such as shortcodes and callouts. Quarto 2 has `quarto.markdown`,
+--- which does not.
+--- @param source string The Markdown text
+--- @return pandoc.Blocks blocks The parsed blocks
+--- @return string|nil reason 'Quarto constructs in the source are not processed by this Quarto'
+---   when `quarto.markdown` is used
+--- @usage local blocks, reason = engine.string_to_blocks(text)
+function M.string_to_blocks(source)
+  local string_to_blocks = quarto_field('utils', 'string_to_blocks')
+  if string_to_blocks ~= nil then
+    return string_to_blocks(source), nil
+  end
+  local markdown = quarto_field('markdown')
+  if markdown == nil then
+    error('engine.string_to_blocks: this Quarto has neither quarto.utils.string_to_blocks nor quarto.markdown', 2)
+  end
+  return pandoc.Blocks(markdown(source)), 'Quarto constructs in the source are not processed by this Quarto'
+end
+
+--- Give a code block a file name.
+--- Quarto 1 wraps the block in `quarto.DecoratedCodeBlock`. Quarto 2 has no
+--- such node, and reads the `filename` attribute of the block instead.
+--- @param block pandoc.CodeBlock The code block
+--- @param filename string The file name to show
+--- @return pandoc.Block block The decorated block, or the same block with `attributes.filename` set
+--- @usage return engine.decorated_code_block(block, 'script.py')
+function M.decorated_code_block(block, filename)
+  local decorated = quarto_field('DecoratedCodeBlock')
+  if decorated ~= nil then
+    -- The Quarto 1 constructor also returns the data of the custom node.
+    return (decorated({ filename = filename, code_block = block }))
+  end
+  block.attributes.filename = filename
+  return block
+end
+
+--- Add bundled files to an HTML dependency before it is registered.
+--- Quarto 2 keeps only the first registration of a dependency name, so every
+--- file must be in the dependency at that first call. It copies each file
+--- beside the scripts of the dependency. In Quarto 1 the dependency is not
+--- changed: call `engine.add_format_resource` at each use of a file instead.
+--- @param dep table The dependency, as given to `engine.add_html_dependency`
+--- @param files string[] The file names, relative to the calling script
+--- @return table dep The same dependency
+--- @return string place 'document' in Quarto 1, where the files go beside the document;
+---   'dependency' in Quarto 2, where the files go beside the dependency scripts
+--- @usage engine.bundle_resources(dep, { 'ding.mp3' })
+function M.bundle_resources(dep, files)
+  if is_quarto1() then
+    return dep, 'document'
+  end
+  dep.resources = dep.resources or {}
+  for _, file in ipairs(files) do
+    table.insert(dep.resources, file)
+  end
+  return dep, 'dependency'
+end
+
+--- Copy a file beside the rendered document.
+--- Quarto 2 has no `quarto.doc.add_format_resource`, so this does nothing
+--- there: give the file to `engine.bundle_resources` instead.
+--- @param file string The file name, relative to the calling script
+--- @usage engine.add_format_resource('ding.mp3')
+function M.add_format_resource(file)
+  local add = quarto_field('doc', 'add_format_resource')
+  if add ~= nil then
+    add(file)
+  end
+end
+
+--- Register an HTML dependency.
+--- Quarto 2 drops the `head` of a dependency with warning Q-11-1 and gives no
+--- sign of it, so the major version decides: in Quarto 2 the `head` is
+--- removed and sent through `quarto.doc.include_text('in-header', head)`.
+--- The dependency is passed as given: the caller sets the version and
+--- registers each name once.
+--- @param dep table The dependency, as for `quarto.doc.add_html_dependency`
+--- @usage engine.add_html_dependency({ name = 'x', version = version, scripts = { 'x.js' }, head = '<script>...</script>' })
+function M.add_html_dependency(dep)
+  if not is_quarto1() and dep.head ~= nil then
+    local without_head = {}
+    for key, value in pairs(dep) do
+      without_head[key] = value
+    end
+    without_head.head = nil
+    quarto.doc.include_text('in-header', dep.head)
+    dep = without_head
+  end
+  quarto.doc.add_html_dependency(dep)
+end
+
+--- Get the brand API of Quarto 1.
+--- @return table|nil brand `quarto.brand`, or nil when this Quarto has none
+--- @return string|nil reason 'this Quarto exposes no brand to Lua' when there is no brand API
+--- @usage local brand, reason = engine.brand()
+function M.brand()
+  local brand = quarto_field('brand')
+  if brand == nil then
+    return nil, 'this Quarto exposes no brand to Lua'
+  end
+  return brand, nil
+end
+
+--- Tell whether the document has a brand.
+--- A brand comes from the `brand` metadata, or from a `_brand.yml` or
+--- `_brand.yaml` file or a `_brand/` directory in the project directory.
+--- `brand: false` turns the brand off, so it gives false whatever the
+--- project has.
+--- @param meta table|nil The document metadata
+--- @return boolean has_brand
+--- @usage if engine.document_has_brand(doc.meta) then ... end
+function M.document_has_brand(meta)
+  local brand = meta and meta['brand']
+  if brand == false then
+    return false
+  end
+  if brand ~= nil then
+    return true
+  end
+  local dir = quarto_field('project', 'directory')
+  if str.is_empty(dir) then
+    return false
+  end
+  for _, name in ipairs({ '_brand.yml', '_brand.yaml', '_brand' }) do
+    if path_exists(pandoc.path.join({ dir, name })) then
+      return true
+    end
+  end
+  return false
+end
+
+--- Get the PDF engine of the document.
+--- @return string|nil engine The value of `quarto.doc.pdf_engine()`, or nil when this Quarto has none
+--- @return string|nil reason 'this Quarto has no quarto.doc.pdf_engine' when the function is missing
+--- @usage local pdf_engine, reason = engine.pdf_engine()
+function M.pdf_engine()
+  local pdf_engine = quarto_field('doc', 'pdf_engine')
+  if pdf_engine == nil then
+    return nil, 'this Quarto has no quarto.doc.pdf_engine'
+  end
+  return pdf_engine(), nil
+end
+
+--- Add a LaTeX package to the document.
+--- @param name string The package name
+--- @param options string|nil The package options
+--- @return boolean used True when the package was added
+--- @return string|nil reason 'this Quarto has no quarto.doc.use_latex_package' when the function is missing
+--- @usage local used, reason = engine.use_latex_package('xcolor', 'dvipsnames')
+function M.use_latex_package(name, options)
+  local use = quarto_field('doc', 'use_latex_package')
+  if use == nil then
+    return false, 'this Quarto has no quarto.doc.use_latex_package'
+  end
+  use(name, options)
+  return true, nil
+end
+
+--- Get the parts of a version as a list of integers.
+--- `pairs` cannot walk a `Version` in Quarto 2, so the parts are read by index.
+--- @param version pandoc.Version The version, for example `quarto.version`
+--- @return integer[] parts The parts, for example `{ 1, 8, 25 }`
+--- @usage local parts = engine.version_list(quarto.version)
+function M.version_list(version)
+  local parts = {}
+  for index = 1, #version do
+    parts[index] = version[index]
+  end
+  return parts
+end
+
+--- The cached result of `M.writes_source_code_classes`.
+local source_code_classes = nil
+
+--- Tell whether the HTML writer gives code blocks the `sourceCode` classes.
+--- The pandoc of Quarto 1 writes `<code class="sourceCode python">` for a
+--- Python block; Quarto 2 writes `<pre class="python">`. The writer is probed
+--- once, and the result is kept.
+--- @return boolean writes True when the HTML writer gives the `sourceCode` classes
+--- @usage if not engine.writes_source_code_classes() then ... end
+function M.writes_source_code_classes()
+  if source_code_classes == nil then
+    local html = pandoc.write(pandoc.Pandoc({ pandoc.CodeBlock('x', { class = 'python' }) }), 'html')
+    source_code_classes = html:find('<code%s+class="sourceCode') ~= nil
+  end
+  return source_code_classes
 end
 
 return M

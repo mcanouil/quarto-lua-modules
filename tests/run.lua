@@ -105,7 +105,9 @@ local EXPECTED = {
   git = { 'get_repository' },
   embedded = { 'load' },
   engine = { 'project_repo_url', 'project_site_url', 'project_kind', 'project_metadata', 'document_dir',
-    'slide_level', 'is_output' },
+    'slide_level', 'is_output', 'string_to_blocks', 'decorated_code_block', 'bundle_resources',
+    'add_format_resource', 'add_html_dependency', 'brand', 'document_has_brand', 'pdf_engine',
+    'use_latex_package', 'version_list', 'writes_source_code_classes' },
   html = { 'raw_header', 'get_extension_version', 'ensure_html_dependency', 'reset_dependencies' },
   logging = { 'log_error', 'log_warning', 'log_output', 'log_debug' },
   lookup = { 'is_valid_value', 'in_array', 'keyword_to_value', 'size_to_css' },
@@ -952,6 +954,156 @@ do
   check(ok, 'the engine checks ran without raising', err)
 end
 
+io.stdout:write('# engine routes\n')
+
+do
+  --- Each case sets `quarto` to the APIs that one engine has, so the route
+  --- that the function takes is the one under test.
+  local engine = modules['engine']
+  local previous_quarto = _G.quarto
+  local Version = pandoc.types.Version
+  local ok, err = pcall(function()
+    _G.quarto = {}
+    local parts = engine.version_list(Version('1.2.3'))
+    check(#parts == 3 and parts[1] == 1 and parts[2] == 2 and parts[3] == 3,
+      '`engine.version_list` gives the parts of a Version by index', table.concat(parts, ','))
+
+    -- string_to_blocks
+    local stub_blocks = pandoc.Blocks({ pandoc.Para({ pandoc.Str('stub') }) })
+    local parsed
+    _G.quarto = { utils = { string_to_blocks = function(source)
+      parsed = source
+      return stub_blocks
+    end } }
+    local blocks, reason = engine.string_to_blocks('*a*')
+    check(blocks == stub_blocks and reason == nil and parsed == '*a*',
+      '`engine.string_to_blocks` uses quarto.utils.string_to_blocks when it exists',
+      string.format('got %s, %s', tostring(blocks), tostring(reason)))
+    _G.quarto = { markdown = function()
+      return { pandoc.Para({ pandoc.Emph({ pandoc.Str('a') }) }) }
+    end }
+    blocks, reason = engine.string_to_blocks('*a*')
+    check(pandoc.utils.type(blocks) == 'Blocks' and blocks[1].content[1].t == 'Emph',
+      '`engine.string_to_blocks` wraps the result of quarto.markdown in pandoc.Blocks', tostring(blocks))
+    equal(reason, 'Quarto constructs in the source are not processed by this Quarto',
+      '`engine.string_to_blocks` gives the reason when it uses quarto.markdown')
+
+    -- decorated_code_block
+    _G.quarto = {}
+    local block = engine.decorated_code_block(pandoc.CodeBlock('x'), 'f.py')
+    check(block.t == 'CodeBlock' and block.attributes.filename == 'f.py',
+      '`engine.decorated_code_block` sets the filename attribute without quarto.DecoratedCodeBlock', tostring(block))
+    local code = pandoc.CodeBlock('x')
+    _G.quarto = { DecoratedCodeBlock = function(params) return params end }
+    local decorated = engine.decorated_code_block(code, 'f.py')
+    check(decorated.filename == 'f.py' and decorated.code_block == code,
+      '`engine.decorated_code_block` uses quarto.DecoratedCodeBlock when it exists')
+
+    -- bundle_resources
+    _G.quarto = { version = Version('1.8.25') }
+    local dep = { name = 'd' }
+    local got, place = engine.bundle_resources(dep, { 'a.mp3' })
+    check(got == dep and dep.resources == nil and place == 'document',
+      '`engine.bundle_resources` leaves the dependency as it is on Quarto 1', tostring(place))
+    _G.quarto = { version = Version('2.0.53') }
+    got, place = engine.bundle_resources({ name = 'd' }, { 'a.mp3' })
+    check(type(got.resources) == 'table' and #got.resources == 1 and got.resources[1] == 'a.mp3'
+      and place == 'dependency',
+      '`engine.bundle_resources` adds the files to the dependency on Quarto 2', tostring(place))
+    got = engine.bundle_resources({ name = 'd', resources = { 'x.css' } }, { 'a.mp3', 'b.mp3' })
+    equal(table.concat(got.resources, ','), 'x.css,a.mp3,b.mp3',
+      '`engine.bundle_resources` keeps the resources that the dependency has')
+
+    -- add_format_resource
+    local recorded = {}
+    _G.quarto = { doc = { add_format_resource = function(file) recorded[#recorded + 1] = file end } }
+    engine.add_format_resource('a.mp3')
+    equal(recorded[1], 'a.mp3', '`engine.add_format_resource` calls quarto.doc.add_format_resource when it exists')
+    _G.quarto = { doc = {} }
+    check(pcall(engine.add_format_resource, 'a.mp3'),
+      '`engine.add_format_resource` does nothing without quarto.doc.add_format_resource')
+
+    -- add_html_dependency
+    local added, included = {}, {}
+    local doc_api = {
+      add_html_dependency = function(value) added[#added + 1] = value end,
+      include_text = function(where, text) included[#included + 1] = where .. '=' .. text end,
+    }
+    _G.quarto = { version = Version('1.8.25'), doc = doc_api }
+    engine.add_html_dependency({ name = 'd', version = '1.0.0', head = 'H' })
+    check(added[1] ~= nil and added[1].head == 'H' and added[1].version == '1.0.0' and #included == 0,
+      '`engine.add_html_dependency` passes the head in the dependency on Quarto 1')
+    _G.quarto = { version = Version('2.0.53'), doc = doc_api }
+    engine.add_html_dependency({ name = 'd', version = '1.0.0', head = 'H' })
+    check(added[2] ~= nil and added[2].head == nil and added[2].version == '1.0.0' and included[1] == 'in-header=H',
+      '`engine.add_html_dependency` sends the head through include_text on Quarto 2', table.concat(included, ','))
+    engine.add_html_dependency({ name = 'd', version = '1.0.0' })
+    check(#added == 3 and #included == 1,
+      '`engine.add_html_dependency` registers a repeated name and includes no text without a head')
+
+    -- brand
+    _G.quarto = {}
+    local brand, brand_reason = engine.brand()
+    check(brand == nil and brand_reason == 'this Quarto exposes no brand to Lua',
+      '`engine.brand` gives nil and the reason without quarto.brand', tostring(brand_reason))
+    local brand_api = {}
+    _G.quarto = { brand = brand_api }
+    returns('`engine.brand` gives quarto.brand when it exists', brand_api, engine.brand)
+
+    -- document_has_brand
+    pandoc.system.with_temporary_directory('brand', function(tmp)
+      _G.quarto = { project = { directory = tmp } }
+      returns('`engine.document_has_brand` is false in a project without a brand', false,
+        engine.document_has_brand, pandoc.Meta({}))
+      returns('`engine.document_has_brand` is true when the metadata sets brand', true,
+        engine.document_has_brand, pandoc.Meta({ brand = 'x.yml' }))
+      write(tmp .. '/_brand.yml', '')
+      returns('`engine.document_has_brand` is true with a project _brand.yml', true,
+        engine.document_has_brand, pandoc.Meta({}))
+      os.remove(tmp .. '/_brand.yml')
+      write(tmp .. '/_brand.yaml', '')
+      returns('`engine.document_has_brand` is true with a project _brand.yaml', true,
+        engine.document_has_brand, pandoc.Meta({}))
+      os.remove(tmp .. '/_brand.yaml')
+      pandoc.system.make_directory(tmp .. '/_brand')
+      returns('`engine.document_has_brand` is true with a project _brand directory', true,
+        engine.document_has_brand, pandoc.Meta({}))
+      returns('`engine.document_has_brand` is false when the metadata sets brand to false', false,
+        engine.document_has_brand, pandoc.Meta({ brand = false }))
+    end)
+    _G.quarto = {}
+    returns('`engine.document_has_brand` is false without a project directory', false,
+      engine.document_has_brand, pandoc.Meta({}))
+
+    -- pdf_engine and use_latex_package
+    _G.quarto = { doc = {} }
+    local pdf, pdf_reason = engine.pdf_engine()
+    check(pdf == nil and pdf_reason == 'this Quarto has no quarto.doc.pdf_engine',
+      '`engine.pdf_engine` gives nil and the reason without quarto.doc.pdf_engine', tostring(pdf_reason))
+    local used, latex_reason = engine.use_latex_package('xcolor')
+    check(used == false and latex_reason == 'this Quarto has no quarto.doc.use_latex_package',
+      '`engine.use_latex_package` gives false and the reason without quarto.doc.use_latex_package',
+      tostring(latex_reason))
+    local package_call = {}
+    _G.quarto = { doc = {
+      pdf_engine = function() return 'lualatex' end,
+      use_latex_package = function(name, options) package_call = { name, options } end,
+    } }
+    returns('`engine.pdf_engine` gives quarto.doc.pdf_engine() when it exists', 'lualatex', engine.pdf_engine)
+    used, latex_reason = engine.use_latex_package('xcolor', 'dvipsnames')
+    check(used == true and latex_reason == nil and package_call[1] == 'xcolor' and package_call[2] == 'dvipsnames',
+      '`engine.use_latex_package` calls quarto.doc.use_latex_package when it exists')
+
+    -- writes_source_code_classes
+    returns('`engine.writes_source_code_classes` is true for the pandoc of Quarto 1', true,
+      engine.writes_source_code_classes)
+    returns('`engine.writes_source_code_classes` gives the same value on a second call', true,
+      engine.writes_source_code_classes)
+  end)
+  _G.quarto = previous_quarto
+  check(ok, 'the engine route checks ran without raising', err)
+end
+
 io.stdout:write('# git\n')
 
 do
@@ -1065,6 +1217,146 @@ do
         check(seen.quarto[page] == seen.q2[page],
           'quarto and q2 give the same engine values on the ' .. page .. ' page',
           string.format('quarto %s; q2 %s', tostring(seen.quarto[page]), tostring(seen.q2[page])))
+      end
+    end
+  end)
+end
+
+io.stdout:write('# engine routes on both engines\n')
+
+do
+  --- Render one page of a project that has a `_brand.yml` with each engine on
+  --- the PATH. A filter calls each route, writes the results into the page as
+  --- `data-` attributes, and registers a dependency with a `head` and a
+  --- bundled file.
+  local filter = table.concat({
+    "local engine = require(quarto.utils.resolve_path('_vendor/engine.lua'):gsub('%.lua$', ''))",
+    'function Pandoc(doc)',
+    "  local blocks, blocks_reason = engine.string_to_blocks('*a*')",
+    "  local dep, place = engine.bundle_resources({ name = 'routes', version = '1.0.0',",
+    "    scripts = { 'routes.js' }, head = '<script id=\"routes-head\"></script>' }, { 'chime.mp3' })",
+    '  engine.add_html_dependency(dep)',
+    "  engine.add_format_resource('chime.mp3')",
+    '  local brand, brand_reason = engine.brand()',
+    '  local pdf, pdf_reason = engine.pdf_engine()',
+    "  local used, latex_reason = engine.use_latex_package('xcolor')",
+    '  local first = blocks[1]',
+    '  local values = {',
+    "    blocks = first.t .. '/' .. first.content[1].t,",
+    "    ['blocks-reason'] = tostring(blocks_reason),",
+    '    place = place,',
+    '    brand = type(brand),',
+    "    ['brand-reason'] = tostring(brand_reason),",
+    "    ['has-brand'] = tostring(engine.document_has_brand(doc.meta)),",
+    "    ['pdf-reason'] = tostring(pdf_reason),",
+    "    latex = tostring(used) .. '/' .. tostring(latex_reason),",
+    "    version = tostring(engine.version_list(quarto.version)[1]),",
+    "    classes = tostring(engine.writes_source_code_classes()),",
+    '  }',
+    "  doc.blocks:insert(pandoc.Div(pandoc.Para('routes'), pandoc.Attr('routes', {}, values)))",
+    "  doc.blocks:insert(engine.decorated_code_block(pandoc.CodeBlock('print(1)'), 'routes-file.py'))",
+    '  return doc',
+    'end',
+  }, '\n') .. '\n'
+
+  pandoc.system.with_temporary_directory('engine-routes', function(tmp)
+    -- The filter and its files sit in their own directory, as in an
+    -- extension: Quarto 1 refuses to copy a format resource onto itself.
+    local filter_dir = tmp .. '/filter'
+    pandoc.system.make_directory(filter_dir .. '/_vendor', true)
+    assert(os.execute('cp ' .. quote(here .. 'modules') .. '/*.lua ' .. quote(filter_dir .. '/_vendor')),
+      'cannot copy the modules into ' .. filter_dir)
+    write(filter_dir .. '/routes-filter.lua', filter)
+    write(filter_dir .. '/routes.js', '')
+    write(filter_dir .. '/chime.mp3', '')
+    write(tmp .. '/_brand.yml', 'color:\n  primary: "#336699"\n')
+    write(tmp .. '/_quarto.yml', 'project:\n  type: default\n')
+    write(tmp .. '/doc.qmd',
+      '---\ntitle: Routes\nformat: html\nfilters:\n  - filter/routes-filter.lua\n---\n\nRoutes.\n')
+    write(tmp .. '/no-brand.qmd',
+      '---\ntitle: No brand\nformat: html\nbrand: false\nfilters:\n  - filter/routes-filter.lua\n---\n\nNo brand.\n')
+
+    --- Tell whether a file exists.
+    local function exists(path)
+      local handle = io.open(path, 'r')
+      if handle then
+        handle:close()
+      end
+      return handle ~= nil
+    end
+
+    local blocks_reason = 'Quarto constructs in the source are not processed by this Quarto'
+    local expected = {
+      quarto = {
+        blocks = 'Para/Emph', ['blocks-reason'] = 'nil', place = 'document', brand = 'table',
+        ['brand-reason'] = 'nil', ['has-brand'] = 'true', ['pdf-reason'] = 'nil', latex = 'true/nil',
+        classes = 'true',
+      },
+      q2 = {
+        blocks = 'Para/Emph', ['blocks-reason'] = blocks_reason, place = 'dependency', brand = 'nil',
+        ['brand-reason'] = 'this Quarto exposes no brand to Lua', ['has-brand'] = 'true',
+        ['pdf-reason'] = 'this Quarto has no quarto.doc.pdf_engine',
+        latex = 'false/this Quarto has no quarto.doc.use_latex_package', version = '2', classes = 'false',
+      },
+    }
+
+    local keys = {}
+    for key in pairs(expected.q2) do
+      keys[#keys + 1] = key
+    end
+    table.sort(keys)
+
+    for _, engine_name in ipairs({ 'quarto', 'q2' }) do
+      if os.execute(engine_name .. ' --version > /dev/null 2>&1') then
+        for _, output in ipairs({ 'doc.html', 'no-brand.html', 'chime.mp3' }) do
+          os.remove(tmp .. '/' .. output)
+        end
+        os.execute('rm -rf ' .. quote(tmp .. '/doc_files') .. ' ' .. quote(tmp .. '/no-brand_files'))
+        os.execute('cd ' .. quote(tmp) .. ' && ' .. engine_name
+          .. ' render doc.qmd --to html < /dev/null > render.log 2>&1')
+        local page, log = read(tmp .. '/doc.html'), read(tmp .. '/render.log')
+        local tail = log:sub(-400)
+        local tag = page:match('<div[^>]-id="routes"[^>]*>') or ''
+        for _, key in ipairs(keys) do
+          local value = expected[engine_name][key]
+          if value ~= nil then
+            local got = tag:match('data%-' .. key:gsub('%-', '%%-') .. '="(.-)"')
+            check(got == value, string.format('%s gives %s for the %s route value', engine_name, value, key),
+              string.format('got %s; log: %s', tostring(got), tail))
+          end
+        end
+        local head = page:match('<head>(.-)</head>') or ''
+        check(head:find('id="routes-head"', 1, true) ~= nil,
+          engine_name .. ' puts the dependency head inside <head>', tail)
+        check(page:find('routes.js', 1, true) ~= nil, engine_name .. ' links the dependency script', tail)
+        check(page:find('routes-file.py', 1, true) ~= nil,
+          engine_name .. ' shows the file name of the decorated code block', tail)
+        os.execute('cd ' .. quote(tmp) .. ' && ' .. engine_name
+          .. ' render no-brand.qmd --to html < /dev/null > render-no-brand.log 2>&1')
+        local no_brand_page = read(tmp .. '/no-brand.html')
+        local no_brand_log = read(tmp .. '/render-no-brand.log')
+        if engine_name == 'quarto' then
+          local no_brand = no_brand_page:match('<div[^>]-id="routes"[^>]*>') or ''
+          equal(no_brand:match('data%-has%-brand="(.-)"'), 'false',
+            'quarto gives false for has-brand when the document sets brand: false')
+        else
+          -- q2 2.0.53 rejects `brand: false` with Q-14-1 and writes no page.
+          check(no_brand_page == '' and no_brand_log:find('Q-14-1', 1, true) ~= nil,
+            'q2 stops the render with Q-14-1 when the document sets brand: false', no_brand_log:sub(-400))
+        end
+        if engine_name == 'quarto' then
+          local major = tag:match('data%-version="(.-)"')
+          check(major == '1' or major == '99', 'quarto gives a Quarto 1 major version from engine.version_list',
+            tostring(major))
+          check(exists(tmp .. '/chime.mp3'), 'quarto copies the format resource beside the document', tail)
+        else
+          check(log:find('Q-11-1', 1, true) == nil, 'q2 gives no Q-11-1 warning for the dependency head', tail)
+          local libs = tmp .. '/doc_files/libs/routes/1.0.0/'
+          check(exists(libs .. 'routes.js') and exists(libs .. 'chime.mp3'),
+            'q2 copies the bundled file beside the dependency script', tail)
+        end
+      else
+        io.stdout:write('skip ', engine_name, ' engine route values: ', engine_name, ' is not on the PATH\n')
       end
     end
   end)
