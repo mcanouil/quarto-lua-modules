@@ -1269,6 +1269,8 @@ do
     write(tmp .. '/_quarto.yml', 'project:\n  type: default\n')
     write(tmp .. '/doc.qmd',
       '---\ntitle: Routes\nformat: html\nfilters:\n  - filter/routes-filter.lua\n---\n\nRoutes.\n')
+    write(tmp .. '/no-brand.qmd',
+      '---\ntitle: No brand\nformat: html\nbrand: false\nfilters:\n  - filter/routes-filter.lua\n---\n\nNo brand.\n')
 
     --- Tell whether a file exists.
     local function exists(path)
@@ -1323,6 +1325,11 @@ do
         check(page:find('routes.js', 1, true) ~= nil, engine_name .. ' links the dependency script', tail)
         check(page:find('routes-file.py', 1, true) ~= nil,
           engine_name .. ' shows the file name of the decorated code block', tail)
+        os.execute('cd ' .. quote(tmp) .. ' && ' .. engine_name
+          .. ' render no-brand.qmd --to html < /dev/null > render-no-brand.log 2>&1')
+        local no_brand = read(tmp .. '/no-brand.html'):match('<div[^>]-id="routes"[^>]*>') or ''
+        equal(no_brand:match('data%-has%-brand="(.-)"'), 'false',
+          engine_name .. ' gives false for has-brand when the document sets brand: false')
         if engine_name == 'quarto' then
           local major = tag:match('data%-version="(.-)"')
           check(major == '1' or major == '99', 'quarto gives a Quarto 1 major version from engine.version_list',
