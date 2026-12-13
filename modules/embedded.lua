@@ -34,6 +34,10 @@ local M = {}
 -- project extension, so a project copy can run its plugin or its shortcodes
 -- with the bundled filter. The `plugin` and `shortcode` options warn when that
 -- happens, and tell the author to name the copy in both lists.
+--
+-- A project copy runs where the page lists it, not where the format lists
+-- the bundled filter. The `before` option names the filters that the bundled
+-- filter must run before, and `load` warns when the copy runs after one.
 -- Remove when: never.
 
 local MANIFESTS = { '_extension.yml', '_extension.yaml' }
@@ -173,11 +177,9 @@ local function find_project_copy(name)
   return nil
 end
 
---- Tell whether the page runs a filter from a directory.
---- Quarto lists the filters of the page in its internal `param('quarto-filters')`.
---- @param dir string The directory of the project copy
---- @return boolean|nil True or false, or nil when Quarto gives no list
-local function page_runs_from(dir)
+--- The filter list of the page, from Quarto's internal `param('quarto-filters')`.
+--- @return table|nil The list, or nil when Quarto gives none or gives an unknown shape
+local function filter_list()
   if type(_G.param) ~= 'function' then
     return nil
   end
@@ -185,15 +187,23 @@ local function page_runs_from(dir)
   if not read or type(listed) ~= 'table' then
     return nil
   end
-  local keys = { 'entryPoints', 'beforeQuartoFilters', 'afterQuartoFilters' }
-  local known = false
-  for _, key in ipairs(keys) do
-    known = known or type(listed[key]) == 'table'
+  for _, key in ipairs({ 'entryPoints', 'beforeQuartoFilters', 'afterQuartoFilters' }) do
+    if type(listed[key]) == 'table' then
+      return listed
+    end
   end
-  if not known then
+  return nil
+end
+
+--- Tell whether the page runs a filter from a directory.
+--- @param dir string The directory of the project copy
+--- @return boolean|nil True or false, or nil when Quarto gives no list
+local function page_runs_from(dir)
+  local listed = filter_list()
+  if listed == nil then
     return nil
   end
-  for _, key in ipairs(keys) do
+  for _, key in ipairs({ 'entryPoints', 'beforeQuartoFilters', 'afterQuartoFilters' }) do
     for _, filter in ipairs(listed[key] or {}) do
       local path = type(filter) == 'table' and filter.path or filter
       if type(path) == 'string' and inside(path, dir) then
@@ -202,6 +212,52 @@ local function page_runs_from(dir)
     end
   end
   return false
+end
+
+--- The stages where Quarto runs the filters of a page, in the order they run.
+--- @type table<string, integer>
+local STAGE_ORDER = {
+  ['pre-ast'] = 1, ['post-ast'] = 2, ['pre-quarto'] = 3, ['post-quarto'] = 4,
+  ['pre-render'] = 5, ['post-render'] = 6, ['pre-finalize'] = 7, ['post-finalize'] = 8,
+}
+
+--- Find a filter from `names` that runs before the entry of the project copy.
+--- The copy entry is the one with the file name of the bundled entry.
+--- A filter matches a name when its file is `<name>.lua`.
+--- @param dir string The directory of the project copy
+--- @param file string The absolute path of the bundled entry
+--- @param names table The names of the filters that the bundled filter runs before
+--- @return string|nil The first name that runs before the copy entry
+local function runs_before_copy(dir, file, names)
+  local listed = filter_list()
+  if listed == nil or type(listed.entryPoints) ~= 'table' then
+    return nil
+  end
+  local entry_name = pandoc.path.filename(file)
+  local first_of = {}
+  local copy_at
+  for index, filter in ipairs(listed.entryPoints) do
+    local stage = type(filter) == 'table' and STAGE_ORDER[filter.at]
+    local path = type(filter) == 'table' and filter.path
+    if stage and type(path) == 'string' then
+      local at = { stage = stage, index = index }
+      local filename = pandoc.path.filename(path)
+      if copy_at == nil and inside(path, dir) and filename == entry_name then
+        copy_at = at
+      end
+      first_of[filename] = first_of[filename] or at
+    end
+  end
+  if copy_at == nil then
+    return nil
+  end
+  for _, name in ipairs(names) do
+    local at = first_of[name .. '.lua']
+    if at ~= nil and (at.stage < copy_at.stage or (at.stage == copy_at.stage and at.index < copy_at.index)) then
+      return name
+    end
+  end
+  return nil
 end
 
 --- Tell whether one entry of `revealjs-plugins` names a copy of an extension.
@@ -311,10 +367,13 @@ end
 --- `load` warns when the project has a copy that `filters` does not name:
 --- Quarto loads the shortcodes of every project extension, so the shortcodes
 --- of the copy would run with the bundled filter.
---- Neither check runs without a filter list from Quarto.
+--- With `options.before`, a list of filter names such as `{ 'code-window' }`
+--- that the bundled filter runs before, `load` warns when the project copy
+--- runs after one of them.
+--- No check runs without a filter list from Quarto.
 --- @param name string The extension name to look for in the project, such as `veil`
 --- @param file string The absolute path of the bundled entry, in a folder named `name`
---- @param options table|nil `{ plugin = boolean, shortcode = boolean }`
+--- @param options table|nil `{ plugin = boolean, shortcode = boolean, before = string[] }`
 --- @return table The list of filters; when skipped, empty or only the plugin check
 --- @usage return M.load('veil', quarto.utils.resolve_path('../_extensions/mcanouil/veil/veil.lua'), { plugin = true })
 function M.load(name, file, options)
@@ -337,6 +396,13 @@ function M.load(name, file, options)
         ' so the bundled filter runs with them. Name the copy in `filters`.')
     end
     if runs == true then
+      local earlier = options.before and runs_before_copy(copy, file, options.before)
+      if earlier ~= nil then
+        quarto.log.warning('[embedded] ' .. name .. ': the page runs the project copy in ' .. copy ..
+          ' in place of the bundled filter, but the copy runs after ' .. earlier ..
+          ', and the bundled filter runs before it. Remove the copy from `filters` to use the bundled' ..
+          ' filter, or give the copy an `at:` stage that runs before ' .. earlier .. '.')
+      end
       quarto.log.debug('[embedded] ' .. name .. ' is skipped: the page runs the project copy in ' .. copy .. '.')
       return { check }
     end
