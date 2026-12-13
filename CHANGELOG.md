@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 2.20.0 (2026-12-13)
+
 - fix: `git.get_repository` reads the remote of the repository that holds the document, not the one that holds the working directory of the render. Quarto 2 does not change the working directory to the document directory. `git.lua` now needs `engine.lua` beside it.
 - feat: Add engine routes for APIs that Quarto 2 does not have yet: markdown parsing, decorated code blocks, bundled resources, HTML dependency heads, brand, LaTeX packages and version parts.
 
