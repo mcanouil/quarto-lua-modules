@@ -3585,6 +3585,20 @@ do
       { before = { 'code-window' } })
     check(#ordered == 0, 'a filter whose name only starts like a `before` name does not count', ordered[1])
 
+    _, ordered = load_ordered({ { at = 'post-quarto', path = window_entry.path }, copy_entry,
+      { at = 'pre-ast', path = tmp .. '/project/code-window.lua' } }, { before = { 'code-window' } })
+    check(#ordered == 1, 'a `before` filter listed twice counts where it runs first', ordered[1])
+
+    _, ordered = load_ordered({ window_entry, { at = 'pre-quarto', path = owned_copy .. '/main.lua' } },
+      { before = { 'code-window' } })
+    check(#ordered == 1, 'a copy whose entry has another file name is still checked', ordered[1])
+
+    filters({ window_entry, copy_entry })
+    project(tmp .. '/owned')
+    local bad_ok, bad = pcall(embedded.load, 'veil', entry, { before = false })
+    check(not bad_ok and tostring(bad):find('before', 1, true) ~= nil,
+      'a `before` option that is not a list stops with a message that names it', tostring(bad))
+
     -- A bundled extension that also gives a Reveal.js plugin or a shortcode
     -- can end up split: the Lua of one copy with the plugin or the shortcode
     -- of the other. The options make `load` warn about it.

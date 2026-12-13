@@ -177,6 +177,10 @@ local function find_project_copy(name)
   return nil
 end
 
+--- The keys of `param('quarto-filters')` that list the filters of the page.
+--- @type string[]
+local FILTER_KEYS = { 'entryPoints', 'beforeQuartoFilters', 'afterQuartoFilters' }
+
 --- The filter list of the page, from Quarto's internal `param('quarto-filters')`.
 --- @return table|nil The list, or nil when Quarto gives none or gives an unknown shape
 local function filter_list()
@@ -187,7 +191,7 @@ local function filter_list()
   if not read or type(listed) ~= 'table' then
     return nil
   end
-  for _, key in ipairs({ 'entryPoints', 'beforeQuartoFilters', 'afterQuartoFilters' }) do
+  for _, key in ipairs(FILTER_KEYS) do
     if type(listed[key]) == 'table' then
       return listed
     end
@@ -203,7 +207,7 @@ local function page_runs_from(dir)
   if listed == nil then
     return nil
   end
-  for _, key in ipairs({ 'entryPoints', 'beforeQuartoFilters', 'afterQuartoFilters' }) do
+  for _, key in ipairs(FILTER_KEYS) do
     for _, filter in ipairs(listed[key] or {}) do
       local path = type(filter) == 'table' and filter.path or filter
       if type(path) == 'string' and inside(path, dir) then
@@ -221,12 +225,21 @@ local STAGE_ORDER = {
   ['pre-render'] = 5, ['post-render'] = 6, ['pre-finalize'] = 7, ['post-finalize'] = 8,
 }
 
+--- Tell whether one place in the filter list runs before another.
+--- @param a table `{ stage = integer, index = integer }`
+--- @param b table `{ stage = integer, index = integer }`
+--- @return boolean
+local function runs_earlier(a, b)
+  return a.stage < b.stage or (a.stage == b.stage and a.index < b.index)
+end
+
 --- Find a filter from `names` that runs before the entry of the project copy.
---- The copy entry is the one with the file name of the bundled entry.
+--- The copy entry is the one with the file name of the bundled entry, or the
+--- first entry of the copy when none has that name.
 --- A filter matches a name when its file is `<name>.lua`.
 --- @param dir string The directory of the project copy
 --- @param file string The absolute path of the bundled entry
---- @param names table The names of the filters that the bundled filter runs before
+--- @param names string[] The names of the filters that the bundled filter runs before
 --- @return string|nil The first name that runs before the copy entry
 local function runs_before_copy(dir, file, names)
   local listed = filter_list()
@@ -235,25 +248,33 @@ local function runs_before_copy(dir, file, names)
   end
   local entry_name = pandoc.path.filename(file)
   local first_of = {}
-  local copy_at
+  local named_copy, first_copy
   for index, filter in ipairs(listed.entryPoints) do
     local stage = type(filter) == 'table' and STAGE_ORDER[filter.at]
     local path = type(filter) == 'table' and filter.path
     if stage and type(path) == 'string' then
       local at = { stage = stage, index = index }
       local filename = pandoc.path.filename(path)
-      if copy_at == nil and inside(path, dir) and filename == entry_name then
-        copy_at = at
+      if inside(path, dir) then
+        if filename == entry_name and (named_copy == nil or runs_earlier(at, named_copy)) then
+          named_copy = at
+        end
+        if first_copy == nil or runs_earlier(at, first_copy) then
+          first_copy = at
+        end
       end
-      first_of[filename] = first_of[filename] or at
+      if first_of[filename] == nil or runs_earlier(at, first_of[filename]) then
+        first_of[filename] = at
+      end
     end
   end
+  local copy_at = named_copy or first_copy
   if copy_at == nil then
     return nil
   end
   for _, name in ipairs(names) do
     local at = first_of[name .. '.lua']
-    if at ~= nil and (at.stage < copy_at.stage or (at.stage == copy_at.stage and at.index < copy_at.index)) then
+    if at ~= nil and runs_earlier(at, copy_at) then
       return name
     end
   end
@@ -382,6 +403,10 @@ function M.load(name, file, options)
   if folder ~= name then
     error('[embedded] The entry ' .. file .. ' is not in a folder named ' .. name ..
       '. Give the name of the bundled extension that holds the entry.')
+  end
+  if options.before ~= nil and type(options.before) ~= 'table' then
+    error('[embedded] The `before` option of ' .. name .. ' must be a list of filter names, such as' ..
+      " { 'code-window' }, but was a " .. type(options.before) .. '.')
   end
   local copy = find_project_copy(name)
   local check
