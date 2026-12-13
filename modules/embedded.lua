@@ -410,7 +410,8 @@ function M.load(name, file, options)
       " { 'code-window' }, but was a " .. type(options.before) .. '.')
   end
   for _, filter_name in ipairs(options.before or {}) do
-    if type(filter_name) ~= 'string' or filter_name:match('%.lua$') then
+    if type(filter_name) ~= 'string' or filter_name == '' or filter_name:match('[/\\]')
+      or filter_name:lower():match('%.lua$') then
       error('[embedded] The `before` option of ' .. name .. ' must list filter names without `.lua`,' ..
         " such as { 'code-window' }, but has " .. tostring(filter_name) .. '.')
     end
