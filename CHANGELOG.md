@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 2.21.0 (2026-12-13)
+
 - feat: `embedded.load` takes a `before` option, a list of filter names that the bundled filter runs before. It warns when the project copy that replaces the bundled filter runs after one of them.
 
 ## 2.20.0 (2026-12-13)
