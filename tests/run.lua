@@ -3547,6 +3547,64 @@ do
     local raised_ok, raised = pcall(skipped_in, tmp .. '/owned')
     check(raised_ok and raised == true, 'a filter list that raises an error keeps the copy first', tostring(raised))
 
+    -- A bundled filter can need to run before another filter of the format.
+    -- A project copy runs where the page lists it, so `before` makes `load`
+    -- warn when the copy runs after one of the named filters.
+    local copy_entry = { at = 'pre-quarto', path = owned_copy .. '/veil.lua' }
+    local window_entry = { at = 'pre-quarto', path = tmp .. '/format/bundled/code-window.lua' }
+
+    --- Load in the owned project with a filter list and options, and return
+    --- the filters and the warnings of that call.
+    local function load_ordered(entry_points, options)
+      filters(entry_points)
+      project(tmp .. '/owned')
+      local first = #warnings + 1
+      local loaded = embedded.load('veil', entry, options)
+      return loaded, { table.unpack(warnings, first) }
+    end
+
+    local loaded, ordered = load_ordered({ window_entry, copy_entry }, { before = { 'code-window' } })
+    check(next(loaded) == nil, 'a copy that runs after a `before` filter still replaces the bundled filter')
+    check(#ordered == 1 and ordered[1]:find(owned_copy, 1, true) ~= nil
+      and ordered[1]:find('code-window', 1, true) ~= nil,
+      'a copy that runs after a `before` filter warns with the copy and the filter', ordered[1])
+
+    _, ordered = load_ordered({ copy_entry, window_entry }, { before = { 'code-window' } })
+    check(#ordered == 0, 'a copy that runs before the `before` filter does not warn', ordered[1])
+
+    _, ordered = load_ordered({ window_entry, { at = 'pre-ast', path = copy_entry.path } }, { before = { 'code-window' } })
+    check(#ordered == 0, 'a copy in an earlier stage runs first, whatever its place in the list', ordered[1])
+
+    _, ordered = load_ordered({ { at = 'post-quarto', path = window_entry.path }, copy_entry }, { before = { 'code-window' } })
+    check(#ordered == 0, 'a `before` filter in a later stage runs after the copy', ordered[1])
+
+    _, ordered = load_ordered({ window_entry, copy_entry })
+    check(#ordered == 0, 'without `before`, a copy after another filter does not warn', ordered[1])
+
+    _, ordered = load_ordered({ { at = 'pre-quarto', path = tmp .. '/format/bundled/code-window-extra.lua' }, copy_entry },
+      { before = { 'code-window' } })
+    check(#ordered == 0, 'a filter whose name only starts like a `before` name does not count', ordered[1])
+
+    _, ordered = load_ordered({ { at = 'post-quarto', path = window_entry.path }, copy_entry,
+      { at = 'pre-ast', path = tmp .. '/project/code-window.lua' } }, { before = { 'code-window' } })
+    check(#ordered == 1, 'a `before` filter listed twice counts where it runs first', ordered[1])
+
+    _, ordered = load_ordered({ window_entry, { at = 'pre-quarto', path = owned_copy .. '/main.lua' } },
+      { before = { 'code-window' } })
+    check(#ordered == 1, 'a copy whose entry has another file name is still checked', ordered[1])
+
+    filters({ window_entry, copy_entry })
+    project(tmp .. '/owned')
+    local bad_ok, bad = pcall(embedded.load, 'veil', entry, { before = false })
+    check(not bad_ok and tostring(bad):find('before', 1, true) ~= nil,
+      'a `before` option that is not a list stops with a message that names it', tostring(bad))
+
+    for _, wrong in ipairs({ { 'code-window.lua' }, { {} }, { '' }, { 'mcanouil/code-window' }, { 'code-window.Lua' } }) do
+      local wrong_ok, wrong_err = pcall(embedded.load, 'veil', entry, { before = wrong })
+      check(not wrong_ok and tostring(wrong_err):find('before', 1, true) ~= nil,
+        'a `before` name that is not a bare filter name stops with a message that names it', tostring(wrong_err))
+    end
+
     -- A bundled extension that also gives a Reveal.js plugin or a shortcode
     -- can end up split: the Lua of one copy with the plugin or the shortcode
     -- of the other. The options make `load` warn about it.
