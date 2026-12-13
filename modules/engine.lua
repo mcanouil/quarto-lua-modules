@@ -419,9 +419,10 @@ function M.brand()
 end
 
 --- Tell whether the document has a brand.
---- A brand comes from the `brand` metadata, or from a `_brand.yml` file or a
---- `_brand/` directory in the project directory. `brand: false` turns the
---- brand off, so it gives false whatever the project has.
+--- A brand comes from the `brand` metadata, or from a `_brand.yml` or
+--- `_brand.yaml` file or a `_brand/` directory in the project directory.
+--- `brand: false` turns the brand off, so it gives false whatever the
+--- project has.
 --- @param meta table|nil The document metadata
 --- @return boolean has_brand
 --- @usage if engine.document_has_brand(doc.meta) then ... end
@@ -437,7 +438,12 @@ function M.document_has_brand(meta)
   if str.is_empty(dir) then
     return false
   end
-  return path_exists(pandoc.path.join({ dir, '_brand.yml' })) or path_exists(pandoc.path.join({ dir, '_brand' }))
+  for _, name in ipairs({ '_brand.yml', '_brand.yaml', '_brand' }) do
+    if path_exists(pandoc.path.join({ dir, name })) then
+      return true
+    end
+  end
+  return false
 end
 
 --- Get the PDF engine of the document.

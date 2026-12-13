@@ -1061,6 +1061,10 @@ do
       returns('`engine.document_has_brand` is true with a project _brand.yml', true,
         engine.document_has_brand, pandoc.Meta({}))
       os.remove(tmp .. '/_brand.yml')
+      write(tmp .. '/_brand.yaml', '')
+      returns('`engine.document_has_brand` is true with a project _brand.yaml', true,
+        engine.document_has_brand, pandoc.Meta({}))
+      os.remove(tmp .. '/_brand.yaml')
       pandoc.system.make_directory(tmp .. '/_brand')
       returns('`engine.document_has_brand` is true with a project _brand directory', true,
         engine.document_has_brand, pandoc.Meta({}))
