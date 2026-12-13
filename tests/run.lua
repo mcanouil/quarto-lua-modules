@@ -1308,8 +1308,10 @@ do
 
     for _, engine_name in ipairs({ 'quarto', 'q2' }) do
       if os.execute(engine_name .. ' --version > /dev/null 2>&1') then
-        os.remove(tmp .. '/doc.html')
-        os.remove(tmp .. '/chime.mp3')
+        for _, output in ipairs({ 'doc.html', 'no-brand.html', 'chime.mp3' }) do
+          os.remove(tmp .. '/' .. output)
+        end
+        os.execute('rm -rf ' .. quote(tmp .. '/doc_files') .. ' ' .. quote(tmp .. '/no-brand_files'))
         os.execute('cd ' .. quote(tmp) .. ' && ' .. engine_name
           .. ' render doc.qmd --to html < /dev/null > render.log 2>&1')
         local page, log = read(tmp .. '/doc.html'), read(tmp .. '/render.log')
@@ -1331,9 +1333,17 @@ do
           engine_name .. ' shows the file name of the decorated code block', tail)
         os.execute('cd ' .. quote(tmp) .. ' && ' .. engine_name
           .. ' render no-brand.qmd --to html < /dev/null > render-no-brand.log 2>&1')
-        local no_brand = read(tmp .. '/no-brand.html'):match('<div[^>]-id="routes"[^>]*>') or ''
-        equal(no_brand:match('data%-has%-brand="(.-)"'), 'false',
-          engine_name .. ' gives false for has-brand when the document sets brand: false')
+        local no_brand_page = read(tmp .. '/no-brand.html')
+        local no_brand_log = read(tmp .. '/render-no-brand.log')
+        if engine_name == 'quarto' then
+          local no_brand = no_brand_page:match('<div[^>]-id="routes"[^>]*>') or ''
+          equal(no_brand:match('data%-has%-brand="(.-)"'), 'false',
+            'quarto gives false for has-brand when the document sets brand: false')
+        else
+          -- q2 2.0.53 rejects `brand: false` with Q-14-1 and writes no page.
+          check(no_brand_page == '' and no_brand_log:find('Q-14-1', 1, true) ~= nil,
+            'q2 stops the render with Q-14-1 when the document sets brand: false', no_brand_log:sub(-400))
+        end
         if engine_name == 'quarto' then
           local major = tag:match('data%-version="(.-)"')
           check(major == '1' or major == '99', 'quarto gives a Quarto 1 major version from engine.version_list',
