@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- fix: On Quarto 1, the `project_*` functions of `engine` give the same value for a page from the freeze cache as for a fresh page. They ignore a `QUARTO_EXECUTE_INFO` file that belongs to another page, and read `_quarto.yml` and the active profiles when no file belongs to the page.
+
 ## 2.21.0 (2026-12-13)
 
 - feat: `embedded.load` takes a `before` option, a list of filter names that the bundled filter runs before. It warns when the project copy that replaces the bundled filter runs after one of them.

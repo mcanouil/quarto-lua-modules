@@ -657,6 +657,37 @@ do
         string.format('got %s, %s', tostring(first), tostring(second)))
     end)
 
+    -- Quarto 1 leaves the file of the page rendered before in place for a page
+    -- from the freeze cache. The file names its page in `document-path`.
+    local function with_document(document_path, input_file, fn)
+      local info = '{"document-path":' .. pandoc.json.encode(document_path)
+        .. ',"format":{"metadata":{"website":{"title":"W"}}}}'
+      _G.quarto.doc = { input_file = input_file }
+      with_execute_info(info, fn)
+      _G.quarto.doc = nil
+    end
+    with_document('/p/other.qmd', '/p/page.qmd', function()
+      reports('get_project_metadata is silent when the file belongs to another document', nil)
+    end)
+    with_document('/p/page.qmd', '/p/page.qmd', function()
+      local _, format_meta = pcall(metadata.get_project_metadata)
+      check(type(format_meta) == 'table' and format_meta.website.title == 'W',
+        'get_project_metadata reads the file of the current document', tostring(format_meta))
+    end)
+    with_document('/p/./page.qmd', '/p//page.qmd', function()
+      local _, format_meta = pcall(metadata.get_project_metadata)
+      check(type(format_meta) == 'table',
+        'get_project_metadata compares the document paths after normalising them', tostring(format_meta))
+    end)
+    with_document('/p/other.qmd', nil, function()
+      local _, format_meta = pcall(metadata.get_project_metadata)
+      check(type(format_meta) == 'table',
+        'get_project_metadata reads the file when quarto.doc.input_file is unknown', tostring(format_meta))
+    end)
+    returns_blocks(WEBSITE, 'get_project_metadata reads a file without document-path', function(m)
+      return m.website.title == 'W'
+    end)
+
     local function repo_url_for(content, description, expected)
       with_execute_info(content, function()
         returns(description, expected, metadata.get_project_repo_url)
@@ -878,6 +909,93 @@ do
           nil, nil, nil, case[2])
       end)
     end
+
+    -- A page from the freeze cache in Quarto 1: the project configuration
+    -- under quarto.project.directory gives the project maps.
+    --- Run `fn` in a project directory that holds `files`, with `profile` as
+    --- QUARTO_PROFILE and `quarto.doc.input_file` set to a page of the project.
+    local function with_project(files, profile, fn)
+      pandoc.system.with_temporary_directory('project', function(dir)
+        for name, text in pairs(files) do
+          write(dir .. '/' .. name, text)
+        end
+        local stubbed = os.getenv
+        os.getenv = function(name)
+          if name == 'QUARTO_PROFILE' then
+            return profile
+          end
+          return stubbed(name)
+        end
+        _G.quarto.project = { directory = dir }
+        _G.quarto.doc = { input_file = dir .. '/page.qmd' }
+        local ok_fn, err_fn = pcall(fn, dir)
+        _G.quarto.project = nil
+        _G.quarto.doc = nil
+        os.getenv = stubbed
+        if not ok_fn then
+          error(err_fn, 0)
+        end
+      end)
+    end
+
+    local SITE_CONFIG = 'project:\n  type: website\nwebsite:\n  repo-url: https://r\n  site-url: https://s\n'
+    local BOOK_CONFIG = 'project:\n  type: book\nbook:\n  title: B\n  repo-url: https://b\n'
+
+    with_version('1.8.25', function()
+      with_env(nil, function()
+        with_project({ ['_quarto.yml'] = SITE_CONFIG }, nil, function()
+          project_values(nil, 'reads _quarto.yml on Quarto 1 when QUARTO_EXECUTE_INFO is unset',
+            'https://r', 'https://s', 'website')
+        end)
+        with_project({ ['_quarto.yaml'] = BOOK_CONFIG }, '', function()
+          project_values(nil, 'reads a book from _quarto.yaml on Quarto 1', 'https://b', nil, 'book')
+          local got = engine.project_metadata(nil)
+          equal(got and got.book and got.book.title, 'B',
+            '`engine.project_metadata` gives the book of _quarto.yaml as plain strings')
+        end)
+        with_project({ ['_quarto.yml'] = 'project:\n  type: website\n' }, nil, function()
+          project_values(nil, 'gives the website kind for a website project with no website map',
+            nil, nil, 'website')
+          local got = engine.project_metadata(nil)
+          check(got ~= nil and type(got.website) == 'table' and next(got.website) == nil,
+            '`engine.project_metadata` gives an empty website map, as QUARTO_EXECUTE_INFO does',
+            tostring(got and got.website))
+        end)
+        with_project({ ['_quarto.yml'] = 'project:\n  type: default\n' }, nil, function()
+          project_values(nil, 'gives nil for a project that is neither a website nor a book', nil, nil, nil)
+        end)
+        with_project({
+          ['_quarto.yml'] = 'project:\n  type: default\nwebsite:\n  repo-url: https://r\n'
+            .. '  navbar:\n    left:\n      - a.qmd\n',
+          ['_quarto-prod.yml'] = 'website:\n  site-url: https://prod\n  navbar:\n    left:\n      - b.qmd\n',
+          ['_quarto-extra.yml'] = 'book:\n  repo-url: https://b\n',
+        }, 'prod, extra', function()
+          project_values(nil, 'merges the profiles that QUARTO_PROFILE names', 'https://r', 'https://prod', 'book')
+          local got = engine.project_metadata(nil)
+          local left = got and got.website.navbar.left or {}
+          equal(table.concat(left, ','), 'a.qmd,b.qmd', 'a profile appends to a list, as Quarto does')
+        end)
+        with_project({}, nil, function()
+          project_values(site_meta, 'reports the unset variable without a _quarto.yml', nil, nil, nil,
+            'QUARTO_EXECUTE_INFO is unset')
+        end)
+      end)
+      with_execute_info('{"document-path":"/elsewhere/other.qmd",'
+        .. '"format":{"metadata":{"book":{"repo-url":"https://stale"}}}}', function()
+        with_project({ ['_quarto.yml'] = SITE_CONFIG }, nil, function()
+          project_values(nil, 'ignores the QUARTO_EXECUTE_INFO of another document',
+            'https://r', 'https://s', 'website')
+        end)
+      end)
+    end)
+    with_version('2.0.50', function()
+      with_env(nil, function()
+        with_project({ ['_quarto.yml'] = BOOK_CONFIG }, nil, function()
+          project_values(site_meta, 'reads the document metadata, not _quarto.yml, on Quarto 2',
+            'https://r', 'https://s', 'website')
+        end)
+      end)
+    end)
 
     -- document_dir
     local function with_document_path(value, fn)
