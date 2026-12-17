@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 2.21.1 (2026-12-17)
+
 - fix: On Quarto 1, the `project_*` functions of `engine` give the same value for a page from the freeze cache as for a fresh page. They ignore a `QUARTO_EXECUTE_INFO` file that belongs to another page, and read `_quarto.yml` and the active profiles when no file belongs to the page.
 
 ## 2.21.0 (2026-12-13)
