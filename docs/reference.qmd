@@ -81,7 +81,7 @@ It needs `metadata.lua` and `string.lua`.
 
 | Function | Returns | What it does |
 | --- | --- | --- |
-| `project_repo_url(meta)` | `string` or `nil`, reason | Returns `website.repo-url`, else `book.repo-url`. Quarto 1 gives it in `QUARTO_EXECUTE_INFO`, and Quarto 2 in the document metadata `meta`. The reason is the same as for `metadata.get_project_metadata` when `QUARTO_EXECUTE_INFO` cannot be read. In Quarto 1, the reason is `QUARTO_EXECUTE_INFO is unset` when the variable is unset or empty. |
+| `project_repo_url(meta)` | `string` or `nil`, reason | Returns `website.repo-url`, else `book.repo-url`. Quarto 1 gives it in `QUARTO_EXECUTE_INFO`, and Quarto 2 in the document metadata `meta`. The reason is the same as for `metadata.get_project_metadata` when `QUARTO_EXECUTE_INFO` cannot be read. In Quarto 1, the reason is `QUARTO_EXECUTE_INFO is unset` when the variable gives no file for the document and the project has no `_quarto.yml`. |
 | `project_site_url(meta)` | `string` or `nil`, reason | Returns `website.site-url`, else `book.site-url`, by the same rule as `project_repo_url`. |
 | `project_kind(meta)` | `'book'`, `'website'` or `nil`, reason | Returns `'book'` when the project has a `book` map, else `'website'` when it has a `website` map. Returns `nil` for any other project and for a single file. |
 | `project_metadata(meta)` | table or `nil`, reason | Returns `{ website = ..., book = ... }`, the project maps as plain Lua tables. Text and numbers are strings on both engines, lists are arrays, and booleans stay booleans. Outside a project, both maps are `nil`, so test `website` or `book`, not the table. Returns `nil` and the reason of `project_repo_url` when the maps cannot be read. |
@@ -92,12 +92,18 @@ It needs `metadata.lua` and `string.lua`.
 : Functions of `engine.lua`. {.striped .hover tbl-colwidths="[25,20,55]"}
 
 Quarto 1 does not set `QUARTO_EXECUTE_INFO` for a page that it takes from the freeze cache (`execute: freeze`).
-For such a page, rendered alone or first, the four `project_*` functions return `nil` and the reason `QUARTO_EXECUTE_INFO is unset` in Quarto 1.
+For such a page, the variable is unset, or it points at the file of the page rendered before.
+`metadata.get_project_metadata` ignores a file whose `document-path` is not `quarto.doc.input_file`.
+In Quarto 1, the four `project_*` functions then read `_quarto.yml` (or `_quarto.yaml`) in `quarto.project.directory`.
+They merge the `_quarto-<profile>.yml` file of each profile in `QUARTO_PROFILE` over it, as Quarto does.
+A website project with no `website` map gives an empty `website` map, as `QUARTO_EXECUTE_INFO` does.
+Other configuration files, such as `_metadata.yml` and `metadata-files`, are not read.
+When the project has no `_quarto.yml`, the functions return `nil` and the reason `QUARTO_EXECUTE_INFO is unset`.
 In Quarto 2, they return the project values.
 The functions tell Quarto 1 from Quarto 2 with `quarto.version`: Quarto 2 is version 2 and above, below 99.
 A Quarto 1 development build reports version 99.9.9.
 Without `quarto.version`, the functions read the document metadata.
-`metadata.get_project_metadata` has the same limit in Quarto 1, and returns no reason.
+For such a page, `metadata.get_project_metadata` returns `nil` and no reason in Quarto 1.
 
 Pass the document metadata from a `Pandoc` or `Meta` handler:
 
@@ -240,7 +246,7 @@ It needs `string.lua` and `logging.lua`.
 | `check_deprecated_config(meta, extension_name, key, deprecation_warning_shown)` | value or `nil`, `boolean` | Reads a top-level key that an extension has deprecated, and warns once. Returns the value and the updated warning flag. |
 | `get_option_with_fallbacks(spec)` | any | Returns one option, taking the first of the named arguments, the document metadata, and the default. |
 | `get_options(spec)` | table | Returns several options at once, by the same rule as `get_option_with_fallbacks`. |
-| `get_project_metadata()` | table or `nil`, reason, path | Reads the `format.metadata` table that Quarto writes to `QUARTO_EXECUTE_INFO`. When that fails, the reason is one of `file is unreadable`, `file is empty`, `invalid JSON`, or `no format.metadata table`. |
+| `get_project_metadata()` | table or `nil`, reason, path | Reads the `format.metadata` table that Quarto writes to `QUARTO_EXECUTE_INFO`. When that fails, the reason is one of `file is unreadable`, `file is empty`, `invalid JSON`, or `no format.metadata table`. Returns `nil` and no reason when the file has a `document-path` that is not `quarto.doc.input_file`: Quarto 1 leaves the file of the page rendered before for a page from the freeze cache. |
 | `get_project_repo_url(format_meta)` | `string` or `nil` | Returns `repo-url` from the website or book metadata, website first. |
 
 : Functions of `metadata.lua`. {.striped .hover tbl-colwidths="[38,20,42]"}

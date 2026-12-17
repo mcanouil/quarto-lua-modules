@@ -9,9 +9,12 @@
 --- keeps working when Quarto 2 adds that route. It reads the Quarto version
 --- only when the variable is unset.
 ---
---- Known limit: Quarto 1 does not set `QUARTO_EXECUTE_INFO` for a page that it
---- takes from the freeze cache, so the `project_*` functions give no value
---- there in Quarto 1. They give the reason 'QUARTO_EXECUTE_INFO is unset'.
+--- Quarto 1 does not set `QUARTO_EXECUTE_INFO` for a page that it takes from
+--- the freeze cache. The variable is unset, or names the file of the page
+--- rendered before. For such a page, the `project_*` functions read
+--- `_quarto.yml` and the `_quarto-<profile>.yml` file of each active profile.
+--- They give the reason 'QUARTO_EXECUTE_INFO is unset' only when the project
+--- has no `_quarto.yml`.
 ---
 --- The functions under QUARTO 2 ROUTES use an API that Quarto 2 does not have
 --- yet. They use the Quarto 1 API when it exists, and a fallback when it does
@@ -90,8 +93,22 @@ local function to_plain(value)
   return plain
 end
 
+--- Get a value from the `quarto` global by a path of keys.
+--- @param ... string The keys, for example 'doc', 'pdf_engine'
+--- @return any value The value, or nil when a key on the path is missing
+local function quarto_field(...)
+  local value = quarto
+  for _, key in ipairs({ ... }) do
+    if type(value) ~= 'table' then
+      return nil
+    end
+    value = value[key]
+  end
+  return value
+end
+
 --- The reason that the `project_*` functions give in Quarto 1 when
---- `QUARTO_EXECUTE_INFO` is unset or empty.
+--- `QUARTO_EXECUTE_INFO` gives nothing and the project has no configuration file.
 local UNSET_REASON = 'QUARTO_EXECUTE_INFO is unset'
 
 --- Tell whether Quarto 1 runs the filter, from `quarto.version`.
@@ -102,12 +119,106 @@ local function is_quarto1()
   return version ~= nil and version >= '1' and (version < '2' or version >= '99')
 end
 
+--- Read a YAML file of the project directory, as `<stem>.yml` or `<stem>.yaml`.
+--- Lua filters have no YAML reader, so the file is read as the metadata
+--- block of a Markdown document.
+--- @param dir string The project directory
+--- @param stem string The file name without its extension, for example '_quarto'
+--- @return table|nil config The metadata of the file, or nil when neither file exists
+local function read_project_yaml(dir, stem)
+  for _, extension in ipairs({ '.yml', '.yaml' }) do
+    local handle = io.open(pandoc.path.join({ dir, stem .. extension }), 'r')
+    if handle ~= nil then
+      local text = handle:read('a')
+      handle:close()
+      if str.is_empty(text) then
+        return {}
+      end
+      return pandoc.read('---\n' .. text .. '\n---\n', 'markdown').meta
+    end
+  end
+  return nil
+end
+
+--- Tell whether a metadata value is a map.
+--- @param value any A metadata value
+--- @return boolean is_map
+local function is_map(value)
+  local kind = pandoc.utils.type(value)
+  return kind == 'table' or kind == 'Meta'
+end
+
+--- Merge a profile configuration into the base configuration, as Quarto does:
+--- maps are merged key by key, lists are joined, and other values are replaced.
+--- @param base any The base value
+--- @param overlay any The value of the profile
+--- @return any merged
+local function merge_config(base, overlay)
+  if is_map(base) and is_map(overlay) then
+    local merged = {}
+    for key, value in pairs(base) do
+      merged[key] = value
+    end
+    for key, value in pairs(overlay) do
+      merged[key] = merge_config(merged[key], value)
+    end
+    return merged
+  end
+  if pandoc.utils.type(base) == 'List' and pandoc.utils.type(overlay) == 'List' then
+    return base .. overlay
+  end
+  return overlay
+end
+
+--- Read the project configuration: `_quarto.yml`, then the
+--- `_quarto-<profile>.yml` file of each profile that `QUARTO_PROFILE` names.
+--- @return table|nil config The merged configuration, or nil when the
+---   project directory is unknown or has no `_quarto.yml`
+local function project_config()
+  local dir = quarto_field('project', 'directory')
+  if str.is_empty(dir) then
+    return nil
+  end
+  local config = read_project_yaml(dir, '_quarto')
+  if config == nil then
+    return nil
+  end
+  for profile in (os.getenv('QUARTO_PROFILE') or ''):gmatch('[^,]+') do
+    local name = profile:match('^%s*(.-)%s*$')
+    local overlay = name ~= '' and read_project_yaml(dir, '_quarto-' .. name) or nil
+    if overlay ~= nil then
+      config = merge_config(config, overlay)
+    end
+  end
+  return config
+end
+
+--- Read the `website` and `book` maps of the project configuration.
+--- A website project with no `website` map gets an empty one, as in the file
+--- that `QUARTO_EXECUTE_INFO` names.
+--- @return table|nil website, table|nil book, string|nil reason `UNSET_REASON` when there is no configuration
+local function project_config_maps()
+  local config = project_config()
+  if config == nil then
+    return nil, nil, UNSET_REASON
+  end
+  local website = config['website']
+  local project = config['project']
+  local project_type = is_map(project) and plain_string(project['type']) or nil
+  if website == nil and project_type == 'website' then
+    website = {}
+  end
+  return website, config['book'], nil
+end
+
 --- Read the `website` and `book` maps of the project.
 --- Quarto 1 writes them to the file that `QUARTO_EXECUTE_INFO` names.
 --- Quarto 2 does not set the variable, and gives them in the document metadata.
---- When the variable is unset in Quarto 1, the document metadata does not hold
---- the project maps, so a `website` key there is page metadata. The reason
---- `UNSET_REASON` is returned, and the document metadata is not read.
+--- Quarto 1 gives no file for a page from the freeze cache: the variable is
+--- unset, or names the file of another page, which
+--- `metadata.get_project_metadata` ignores. The document metadata does not
+--- hold the project maps there, so a `website` key in it is page metadata.
+--- The maps are read from the project configuration instead.
 --- @param meta table|nil The document metadata
 --- @return table|nil website, table|nil book, string|nil reason
 local function project_maps(meta)
@@ -119,7 +230,7 @@ local function project_maps(meta)
     return nil, nil, reason
   end
   if is_quarto1() then
-    return nil, nil, UNSET_REASON
+    return project_config_maps()
   end
   if meta == nil then
     return nil, nil, nil
@@ -286,20 +397,6 @@ end
 -- ============================================================================
 -- QUARTO 2 ROUTES
 -- ============================================================================
-
---- Get a value from the `quarto` global by a path of keys.
---- @param ... string The keys, for example 'doc', 'pdf_engine'
---- @return any value The value, or nil when a key on the path is missing
-local function quarto_field(...)
-  local value = quarto
-  for _, key in ipairs({ ... }) do
-    if type(value) ~= 'table' then
-      return nil
-    end
-    value = value[key]
-  end
-  return value
-end
 
 --- Tell whether a file or a directory exists.
 --- @param path string The path to test
