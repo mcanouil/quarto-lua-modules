@@ -82,7 +82,9 @@ The `plugin` and `before` checks do not run.
 For Typst, Quarto 2 runs the filters after `quarto` in another place, with three limits:
 
 - `load` sees a project copy only when the page names it.
-- If the page gives the copy a stage before `quarto`, both the copy and the bundled filter run.
+- If the copy runs before `quarto`, both the copy and the bundled filter run, with no warning.
+  This occurs when the page gives the copy a stage before `quarto`, or gives a plain path to its file, because Quarto 2 runs a plain path before `quarto`.
+  For a filter that belongs after `quarto`, give the name of the copy, or give the path with an `at:` stage such as `post-quarto`.
 - Quarto 2 does not show their warnings.
 
 ## engine.lua

@@ -3674,7 +3674,8 @@ do
     do
       local alias_entry = tmp .. '/bundled/veil/alias.lua'
       write(alias_entry, table.concat({
-        'return { Meta = function()',
+        'local at_load = quarto.utils.resolve_path("a.lua")',
+        'return { Div = function() return at_load end, Meta = function()',
         '  local utils, doc = quarto.utils, quarto.doc',
         '  doc.include_file("in-header", "a.html")',
         '  doc.includeFile("in-header", "b.html")',
@@ -3691,8 +3692,14 @@ do
       _G.quarto.utils = { resolve_path = identity, resolvePath = identity }
       _G.quarto.doc = { include_file = include, includeFile = include, addHtmlDependency = depend,
         add_html_dependency = depend }
-      local paths = embedded.load('veil', alias_entry)[1].Meta(nil)
+      -- Quarto 2 has no `_quarto` for its own filters.
+      _G._quarto = nil
+      local loaded = embedded.load('veil', alias_entry)[1]
+      local paths = loaded.Meta(nil)
+      _G._quarto = internal
       local dir = tmp .. '/bundled/veil/'
+      equal(loaded.Div(nil), dir .. 'a.lua',
+        'on Quarto 2, without the internal Quarto API, `resolve_path` starts from the bundled entry at load time')
       equal(table.concat(paths, ' '), dir .. 'x ' .. dir .. 'y /z',
         'on Quarto 2, `resolve_path` and `resolvePath` start from the folder of the bundled entry')
       equal(table.concat(calls, ' '), dir .. 'a.html ' .. dir .. 'b.html ' .. dir .. 'c.css',
