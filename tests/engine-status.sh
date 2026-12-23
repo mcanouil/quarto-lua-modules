@@ -151,6 +151,31 @@ function M.b()
 end
 EOF
 
+expect_run "none does not cover an engine marker" 1 stderr "engine.lua:3: \`is_quarto1(\`" engine.lua <<'EOF'
+--- Engine status: none.
+function M.a()
+  return is_quarto1()
+end
+EOF
+
+expect_run "none is valid on the definition of is_quarto1" 0 stdout $'none\tengine.lua:is_quarto1\t-' engine.lua <<'EOF'
+--- Engine status: none.
+local function is_quarto1()
+  return quarto.version < '2'
+end
+EOF
+
+expect_run "a block with no code after it is refused" 1 stderr 'git.lua:3: no code' git.lua <<'EOF'
+function M.a()
+end
+--- Engine status: none.
+EOF
+
+expect_run "a public method of engine.lua needs a block" 1 stderr "engine.lua:1: public function \`a\`" engine.lua <<'EOF'
+function M:a()
+end
+EOF
+
 expect_run "a marker in a comment is ignored" 0 stderr '' git.lua <<'EOF'
 --- Reads `quarto.version`.
 --[[ is_quarto1()

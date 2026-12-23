@@ -11,7 +11,7 @@
 #
 # The status is `workaround`, `by design` or `undecided`. `by design` has no
 # `Remove when:`, and needs a link. The line `Engine status: none.` is a block
-# on its own, for a function with no engine branch.
+# on its own, for a function with no engine branch, so it covers no engine test.
 #
 # The script prints one line for each block, with a tab between the values:
 # the status, `<file>:<function>`, and the upstream.
@@ -131,7 +131,7 @@ scan() {
 		}
 
 		function start_block(text,    status) {
-			covered = 1
+			block_line = NR
 			fields = 0
 			next_field = 1
 			blocks++
@@ -140,6 +140,7 @@ scan() {
 				statuses[blocks] = "none"
 				return
 			}
+			covered = 1
 			status = text
 			sub(/^Engine status:[ \t]*/, "", status)
 			if (status !~ / \((q2|Quarto 1)\)\.$/) {
@@ -200,12 +201,14 @@ scan() {
 
 			name = function_name(code)
 			if (name != "") current = name
-			if (file == "engine.lua" && blocks == 0 && code ~ /^(function[ \t]+M\.|M\.[A-Za-z0-9_]+[ \t]*=[ \t]*function)/) {
+			if (file == "engine.lua" && blocks == 0 && code ~ /^(function[ \t]+M[.:]|M\.[A-Za-z0-9_]+[ \t]*=[ \t]*function)/) {
 				fail(NR, "public function `" name "` has no engine status block")
 			}
 			for (i = 1; i <= blocks; i++) {
 				printf "%s\t%s:%s\t%s\n", statuses[i], file, (current == "" ? "-" : current), upstreams[i]
 			}
+			# `none` covers no engine test, except in the function that defines it.
+			if (blocks > 0 && current == "is_quarto1") covered = 1
 			blocks = 0
 
 			if (!covered && match(code, /is_quarto1\(|quarto\.version|_quarto\.[A-Za-z]+/)) {
@@ -219,6 +222,7 @@ scan() {
 
 		END {
 			if (next_field <= fields) fail(NR, "missing \"" names[next_field] "\" at the end of the file")
+			else if (blocks > 0) fail(block_line, "no code follows this engine status block")
 			exit failed
 		}
 	' "$1"
