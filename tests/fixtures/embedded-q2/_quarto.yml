@@ -1,0 +1,9 @@
+project:
+  type: default
+  output-dir: _out
+extensions:
+  iconify:
+    preload: [icons.json]
+  typst-extras:
+    watermark:
+      text: TRIAL-WATERMARK

@@ -111,15 +111,16 @@ fi
 write_manifest 1.0.0 "${sha_v1}"
 
 # --read prints one record per declared file.
-if "${VENDOR}" --repository "${repo}" --read 2>/dev/null | grep -q "^file	demo	string.lua	${sha_v1}"; then
+if output="$("${VENDOR}" --repository "${repo}" --read 2>/dev/null)" &&
+	grep -q "^file	demo	string.lua	${sha_v1}" <<<"${output}"; then
 	check "read prints the declared file record" 0
 else
 	check "read prints the declared file record" 1
 fi
 
 # --check reports a source behind the version the origin publishes.
-if VENDOR_LATEST_VERSION=2.0.0 "${VENDOR}" --repository "${repo}" --check 2>&1 |
-	grep -q "demo: declared 1.0.0, latest 2.0.0"; then
+if output="$(VENDOR_LATEST_VERSION=2.0.0 "${VENDOR}" --repository "${repo}" --check 2>&1)" &&
+	grep -q "demo: declared 1.0.0, latest 2.0.0" <<<"${output}"; then
 	check "check reports a source behind its latest version" 0
 else
 	check "check reports a source behind its latest version" 1

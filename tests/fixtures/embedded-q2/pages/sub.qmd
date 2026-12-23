@@ -1,0 +1,13 @@
+---
+title: Trial pages/sub
+format:
+  outer-html: default
+  outer-typst:
+    keep-typ: true
+---
+
+An icon {{< iconify fluent-emoji exploding-head >}} in a sentence.
+
+```{.python filename="script.py"}
+print("hello")
+```

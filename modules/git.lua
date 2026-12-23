@@ -11,11 +11,6 @@ local M = {}
 --- @return table The loaded module
 local function load_sibling(filename)
   local name = filename:gsub('%.lua$', '')
-  if not (debug and debug.getinfo) then
-    -- q2 has no `debug` library, and its `require` looks in the directory of
-    -- the module being loaded first.
-    return require(name)
-  end
   local source = debug.getinfo(1, 'S').source:sub(2)
   local dir = source:match('(.*[/\\])') or ''
   -- Outside a Quarto filter, which adds a searcher for absolute paths,
@@ -48,6 +43,9 @@ end
 --- Quarto 2 keeps the working directory of the process, so git runs in
 --- `engine.document_dir()`, and in the working directory only when that gives
 --- no directory.
+--- Engine status: by design (q2).
+--- Reason: q2 renders pages in parallel, so it never changes the working directory of the process.
+--- Upstream: https://github.com/quarto-dev/q2/blob/84d1e0d76/crates/pampa/src/lua/process_view.rs#L5-L10
 --- @return string|nil The repository name (e.g., "owner/repo") or nil if not found
 --- @usage local repo = M.get_repository()
 function M.get_repository()

@@ -1,0 +1,18 @@
+title: Outer
+version: 1.0.0
+contributes:
+  formats:
+    common:
+      shortcodes:
+        - iconify
+      filters:
+        - bundled/iconify.lua
+        - path: bundled/code-window.lua
+          at: pre-quarto
+        - path: bundled/code-window-post-render.lua
+          at: post-render
+    html: {}
+    typst:
+      filters:
+        - path: bundled/typst-extras.lua
+          at: post-quarto

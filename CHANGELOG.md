@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- feat: `embedded.load` now loads bundled filters on Quarto 2. The new option `quarto2 = false` skips a filter that does not run there yet, with a warning.
+- fix: On Quarto 2, `engine.use_latex_package` now adds the package to the header of a LaTeX document, and no longer returns a reason.
+- fix: `engine.pdf_engine` takes the document metadata. On Quarto 2, it then returns `lualatex` when the document sets no engine, which is what Quarto 2 builds with.
+- fix: On Quarto 2, `engine.document_has_brand` ignores a `_brand.yml` file that no `brand` key names, as Quarto 2 does.
+- fix: On Quarto 2, `engine.string_to_blocks` reads the source with `pandoc.read`. Callouts and shortcodes work when a filter returns the blocks, but still not when a shortcode returns them.
+- fix: Modules find their siblings the same way on both engines. On Quarto 2, this needs a version that has the Lua `debug` library.
+- fix: On Quarto 2, when strict mode stops a render in a filter, the log now shows every finding. In a shortcode, it still shows only the first one.
+- docs: Each function that depends on the Quarto version now says why in its comment. It also says whether the difference is a workaround, by design or undecided, and when the code can be removed.
+
 ## 2.21.1 (2026-12-17)
 
 - fix: On Quarto 1, the `project_*` functions of `engine` give the same value for a page from the freeze cache as for a fresh page. They ignore a `QUARTO_EXECUTE_INFO` file that belongs to another page, and read `_quarto.yml` and the active profiles when no file belongs to the page.

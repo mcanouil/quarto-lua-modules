@@ -46,9 +46,8 @@ jobs:
       - name: Setup Quarto
         uses: quarto-dev/quarto-actions/setup@v2
 
-      # q2 has no `debug` library, so the modules find their siblings another
-      # way there. The suite renders a vendored copy with q2 when it is on the
-      # PATH, which this step provides. HTML needs no pandoc of its own. The
+      # The suite also renders a vendored copy of the modules with q2 when it is
+      # on the PATH, which this step provides. HTML needs no pandoc of its own. The
       # step looks up the newest q2 pre-release when the job runs, so the engine
       # checks follow q2 as it changes. It prints the tag, so a failure names the build.
       - name: Set up q2
@@ -80,7 +79,11 @@ jobs:
 
       # The vendoring script is released beside the modules, so it is checked
       # the same way: its own tests, and shellcheck over the script and the suite.
-      - name: Check the vendoring script
+      # engine-status.sh also runs on the modules, and fails when an engine
+      # branch has no status block. It uses no network here.
+      - name: Check the scripts and the engine status blocks
         run: |
           tests/vendor.sh
-          shellcheck scripts/vendor.sh tests/vendor.sh
+          tests/engine-status.sh
+          scripts/engine-status.sh modules
+          shellcheck scripts/*.sh tests/*.sh
