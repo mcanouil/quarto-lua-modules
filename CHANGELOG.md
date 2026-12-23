@@ -7,7 +7,7 @@
 - fix: On Quarto 2, `engine.document_has_brand` ignores a `_brand.yml` file that no `brand` key names, as Quarto 2 does.
 - fix: On Quarto 2, `engine.string_to_blocks` reads the source with `pandoc.read`. Callouts and shortcodes work when a filter returns the blocks, but still not when a shortcode returns them.
 - fix: Modules find their siblings the same way on both engines. On Quarto 2, this needs a version that has the Lua `debug` library.
-- fix: On Quarto 2, a render that strict mode stops now shows the findings that stopped it.
+- fix: On Quarto 2, when strict mode stops a render in a filter, the log now shows every finding. In a shortcode, it still shows only the first one.
 - docs: Each function that depends on the Quarto version now says why in its comment. It also says whether the difference is a workaround, by design or undecided, and when the code can be removed.
 
 ## 2.21.1 (2026-12-17)

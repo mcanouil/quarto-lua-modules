@@ -274,7 +274,8 @@ end
 --- In Quarto 1, `os.exit` ends the process, so nothing after it runs. In
 --- Quarto 2, `os.exit` raises an error that names no finding, and in a filter
 --- the messages logged before it are lost. The findings are then raised as the
---- error.
+--- error, and a filter shows them all. For a shortcode, Quarto 2 shows only the
+--- first finding.
 --- Engine status: undecided (Quarto 1).
 --- Reason: Quarto 1 logs an error raised in a filter and still renders the document, so the check calls `os.exit`.
 --- Upstream: not filed

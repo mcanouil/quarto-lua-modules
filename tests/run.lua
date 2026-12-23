@@ -1236,18 +1236,23 @@ do
     check(used == true and latex_reason == nil and package_call[1] == 'xcolor' and package_call[2] == 'dvipsnames',
       '`engine.use_latex_package` calls quarto.doc.use_latex_package when it exists')
 
+    --- The header lines that Quarto 1 writes for a package.
+    local function guarded(name, options)
+      return '\\makeatletter\n\\@ifpackageloaded{' .. name .. '}{}{\\usepackage' .. options .. '{' .. name
+        .. '}}\n\\makeatother'
+    end
     local lines = {}
     _G.quarto = { doc = { include_text = function(where, text) lines[#lines + 1] = where .. '=' .. text end } }
     local previous_format = FORMAT
     FORMAT = 'pdf'
     used, latex_reason = engine.use_latex_package('ulem', 'normalem')
-    check(used == true and latex_reason == nil and lines[1] == 'in-header=\\usepackage[normalem]{ulem}',
+    check(used == true and latex_reason == nil and lines[1] == 'in-header=' .. guarded('ulem', '[normalem]'),
       '`engine.use_latex_package` adds the package with its options to the header', table.concat(lines, ' '))
     engine.use_latex_package('ulem', 'normalem')
     engine.use_latex_package('ulem')
     equal(#lines, 1, '`engine.use_latex_package` adds a package once, with the options of the first call')
     engine.use_latex_package('soul')
-    equal(lines[2], 'in-header=\\usepackage{soul}', '`engine.use_latex_package` adds a package without options')
+    equal(lines[2], 'in-header=' .. guarded('soul', ''), '`engine.use_latex_package` adds a package without options')
     FORMAT = 'html'
     used, latex_reason = engine.use_latex_package('tikz')
     check(used == true and latex_reason == nil and #lines == 2,

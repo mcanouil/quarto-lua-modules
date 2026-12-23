@@ -657,11 +657,12 @@ local LATEX_FORMATS = { latex = true, beamer = true, pdf = true }
 local latex_packages = {}
 
 --- Add a LaTeX package to the document.
---- When `quarto.doc.use_latex_package` is missing, a `\usepackage` line goes in
---- the header. As in Quarto 1, the first call for a package sets its options,
---- and an output that is not LaTeX does not change.
+--- When `quarto.doc.use_latex_package` is missing, the lines that Quarto 1 writes
+--- go in the header: they load the package only if it is not loaded. As in
+--- Quarto 1, the first call for a package sets its options, and an output that
+--- is not LaTeX does not change.
 --- Engine status: undecided (q2).
---- Reason: q2 has no `quarto.doc.use_latex_package`. An early plan of its Lua API lists the function for later.
+--- Reason: q2 has no `quarto.doc.use_latex_package`. An early plan of its Lua API lists the function for later. Limit of the route: the document header comes after these lines, so a `\usepackage` there with other options for the same package stops the PDF build.
 --- Upstream: not filed
 --- Remove when: q2 gives `quarto.doc.use_latex_package` to filters.
 --- @param name string The package name
@@ -676,7 +677,8 @@ function M.use_latex_package(name, options)
   elseif LATEX_FORMATS[FORMAT] and not latex_packages[name] then
     latex_packages[name] = true
     local option_list = options and '[' .. options .. ']' or ''
-    quarto.doc.include_text('in-header', '\\usepackage' .. option_list .. '{' .. name .. '}')
+    quarto.doc.include_text('in-header', '\\makeatletter\n\\@ifpackageloaded{' .. name .. '}{}{\\usepackage'
+      .. option_list .. '{' .. name .. '}}\n\\makeatother')
   end
   return true, nil
 end

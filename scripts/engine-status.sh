@@ -211,7 +211,7 @@ scan() {
 			if (blocks > 0 && current ~ /^is_quarto[12]$/) covered = 1
 			blocks = 0
 
-			if (!covered && match(code, /is_quarto[12]\(|quarto\.version|_quarto\.[A-Za-z]+/)) {
+			if (!covered && match(code, /is_quarto[12]\(|quarto\.version|quarto_field\([\047"]version[\047"]\)|_quarto\.[A-Za-z]+/)) {
 				fail(NR, "`" substr(code, RSTART, RLENGTH) "` has no engine status block above it")
 			}
 			if ($0 == "end") {

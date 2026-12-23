@@ -172,6 +172,13 @@ function M.a()
 end
 EOF
 
+expect_run "a read of the version through quarto_field needs a block" 1 stderr "engine.lua:3: \`quarto_field('version')\`" engine.lua <<'EOF'
+--- Engine status: none.
+function M.a()
+  return quarto_field('version')
+end
+EOF
+
 expect_run "none is valid on the definition of is_quarto2" 0 stdout $'none\tengine.lua:is_quarto2\t-' engine.lua <<'EOF'
 --- Engine status: none.
 local function is_quarto2()
