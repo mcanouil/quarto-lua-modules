@@ -21,13 +21,15 @@ local M = {}
 -- internal Quarto stack, at load time and when a handler runs. The bundled
 -- entry is loaded from the wrapper, so `load` puts the entry on that stack
 -- with `_quarto.withScriptFile`, which is internal to Quarto, for the load and
--- for every handler call.
+-- for every handler call. Quarto 2 has no such function for its filters. There,
+-- `load` makes the paths of the bundled entry absolute instead.
 --
 -- The module skips the bundled filter only when the page runs a filter from
 -- the project copy, which it reads from Quarto's internal
 -- `param('quarto-filters')`. A copy that the page does not name leaves the
 -- bundled filter on. Without that list, a project copy alone skips the
--- bundled filter.
+-- bundled filter. Quarto 2 gives no list, except to the filters after `quarto`
+-- in Typst.
 --
 -- Only filters go through `load`. Quarto adds a Reveal.js plugin that the page
 -- names to the plugins of the format, and loads the shortcodes of every
@@ -342,18 +344,107 @@ local function plugin_check(name, copy, in_filters)
   }
 end
 
---- Call a function with a file on top of Quarto's script stack.
+--- Tell whether Quarto 2 runs the filter, from `quarto.version`.
+--- Quarto 1 development builds report 99.9.9, so 99 and above is Quarto 1.
+--- For Typst, Quarto 2 runs the filters after `quarto` inside Pandoc, where the
+--- version is 0.
+--- Engine status: none.
+--- @return boolean is_quarto2 False for Quarto 1, and when the version is missing
+local function is_quarto2()
+  local version = quarto.version
+  return version ~= nil and (version < '1' or (version >= '2' and version < '99'))
+end
+
+--- The fields of an HTML dependency that list files.
+--- @type string[]
+local DEPENDENCY_FILES = { 'stylesheets', 'scripts', 'resources' }
+
+--- Copy an HTML dependency, with each file path made absolute.
+--- An entry is a path, or a table with a `path`.
+--- @param dep table The dependency, as `quarto.doc.add_html_dependency` takes it
+--- @param absolute fun(path: string): string
+--- @return table
+local function absolute_dependency(dep, absolute)
+  local resolved = {}
+  for key, value in pairs(dep) do
+    resolved[key] = value
+  end
+  for _, field in ipairs(DEPENDENCY_FILES) do
+    if type(dep[field]) == 'table' then
+      resolved[field] = {}
+      for index, entry in ipairs(dep[field]) do
+        if type(entry) == 'string' then
+          entry = absolute(entry)
+        elseif type(entry) == 'table' and type(entry.path) == 'string' then
+          local copy = {}
+          for key, value in pairs(entry) do
+            copy[key] = value
+          end
+          copy.path = absolute(entry.path)
+          entry = copy
+        end
+        resolved[field][index] = entry
+      end
+    end
+  end
+  return resolved
+end
+
+--- Call a function while the Quarto functions that take a path start from the
+--- folder of a file: `resolve_path`, `include_file` and `add_html_dependency`.
+--- The original functions come back after the call, because the wrapper also
+--- uses them. After an error they do not, because the error stops the render.
+--- Engine status: by design (q2).
+--- Reason: q2 takes the script directory from the filter that the page names, and loading another file never changes it.
+--- Upstream: https://github.com/quarto-dev/q2/blob/84d1e0d76/crates/pampa/src/lua/quarto_api.rs#L383-L399
+--- @param file string
+--- @param fn function
+--- @param element any The element that Pandoc gives to a handler
+--- @return any ...
+local function with_paths_from(file, fn, element)
+  local utils, doc = quarto.utils, quarto.doc
+  local resolve_path = utils.resolve_path
+  local include_file = doc.include_file
+  local add_html_dependency = doc.add_html_dependency
+  local dir = pandoc.path.directory(file)
+
+  local function absolute(path)
+    if pandoc.path.is_relative(path) then
+      path = pandoc.path.join({ dir, path })
+    end
+    return resolve_path(path)
+  end
+
+  utils.resolve_path = absolute
+  doc.include_file = function(location, path)
+    return include_file(location, absolute(path))
+  end
+  doc.add_html_dependency = function(dep)
+    return add_html_dependency(absolute_dependency(dep, absolute))
+  end
+  local results = table.pack(fn(element))
+  utils.resolve_path = resolve_path
+  doc.include_file = include_file
+  doc.add_html_dependency = add_html_dependency
+  return table.unpack(results, 1, results.n)
+end
+
+--- Call a function with a file as the current script, so its relative paths
+--- start from its own folder.
 --- `withScriptFile` keeps only the first value of its callback, so the values
 --- are packed and unpacked to keep a second value such as `false`.
---- Engine status: undecided (q2).
---- Reason: q2 has no `_quarto` table, and no public function that runs code with another file as the current script.
+--- Engine status: undecided (Quarto 1).
+--- Reason: Quarto 1 has no public function that runs code with another file as the current script, so this uses an internal one.
 --- Upstream: not filed
---- Remove when: q2 gives filters a way to run a file with its own script directory.
+--- Remove when: Quarto 1 gives filters a public way to run a file with its own script directory.
 --- @param file string
 --- @param fn function
 --- @param element any The element that Pandoc gives to a handler
 --- @return any ...
 local function with_script(file, fn, element)
+  if is_quarto2() then
+    return with_paths_from(file, fn, element)
+  end
   local results = _quarto.withScriptFile(file, function()
     return table.pack(fn(element))
   end)
@@ -396,13 +487,15 @@ end
 --- runs after one of them. The check reads the `entryPoints` of the filter
 --- list, where Quarto puts every filter of the page with its `at:` stage.
 --- No check runs without a filter list from Quarto.
+--- With `options.quarto2 = false`, for a bundled filter that does not run on
+--- Quarto 2 yet, `load` skips the filter there and warns. Quarto 1 ignores it.
 --- Engine status: undecided (Quarto 1).
 --- Reason: Quarto 1 adds the filters of a page to the filters of the format, so a bundled filter and the project copy both run.
 --- Upstream: not filed
 --- Remove when: Quarto runs only the project copy of a bundled extension.
 --- @param name string The extension name to look for in the project, such as `veil`
 --- @param file string The absolute path of the bundled entry, in a folder named `name`
---- @param options table|nil `{ plugin = boolean, shortcode = boolean, before = string[] }`
+--- @param options table|nil `{ plugin = boolean, shortcode = boolean, before = string[], quarto2 = boolean }`
 --- @return table The list of filters; when skipped, empty or only the plugin check
 --- @usage return M.load('veil', quarto.utils.resolve_path('../_extensions/mcanouil/veil/veil.lua'), { plugin = true })
 function M.load(name, file, options)
@@ -452,7 +545,15 @@ function M.load(name, file, options)
     end
     quarto.log.debug('[embedded] ' .. name .. ' runs: the page does not name the project copy in ' .. copy .. '.')
   end
-  if type(_quarto) ~= 'table' or type(_quarto.withScriptFile) ~= 'function' then
+  -- Engine status: workaround (q2).
+  -- Reason: some bundled filters do not run on q2 yet, and their format must still render there.
+  -- Upstream: not filed
+  -- Remove when: every filter that a format bundles runs on q2.
+  if options.quarto2 == false and is_quarto2() then
+    quarto.log.warning('[embedded] ' .. name .. ' is skipped: it does not run on Quarto 2 yet.')
+    return { check }
+  end
+  if not is_quarto2() and (type(_quarto) ~= 'table' or type(_quarto.withScriptFile) ~= 'function') then
     error('[embedded] Could not load ' .. name .. ' from ' .. file ..
       ': this Quarto has no internal `_quarto.withScriptFile`, which the module needs.' ..
       ' Use a Quarto version that has it, or name the bundled filter directly.')

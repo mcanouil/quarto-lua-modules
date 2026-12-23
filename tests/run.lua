@@ -3641,6 +3641,34 @@ do
     check(skip_ok and next(skip) == nil,
       'with a project copy, `load` skips without the internal Quarto API', tostring(skip))
 
+    --- Load the bundled entry with `quarto2 = false` on one Quarto version.
+    local function load_without_quarto2(root, version, without_internal)
+      project(root)
+      _G.quarto.version = pandoc.types.Version(version)
+      _G.quarto.utils = { resolve_path = function(path) return path end }
+      _G.quarto.doc = {}
+      _G._quarto = not without_internal and internal or nil
+      warnings = {}
+      local loaded = embedded.load('veil', entry, { quarto2 = false })
+      _G._quarto = internal
+      return loaded
+    end
+    -- The version is 0 where Quarto 2 runs a filter inside Pandoc.
+    for _, version in ipairs({ '2.0.56', '0' }) do
+      check(next(load_without_quarto2(tmp .. '/empty', version, version ~= '0')) == nil,
+        'version ' .. version .. ' skips a bundled filter with `quarto2 = false`')
+      equal(#warnings, 1, 'version ' .. version .. ' warns once about it')
+      equal(warnings[1], '[embedded] veil is skipped: it does not run on Quarto 2 yet.',
+        'version ' .. version .. ' names the extension in the warning')
+    end
+    for _, version in ipairs({ '1.12.4', '99.9.9' }) do
+      equal(#load_without_quarto2(tmp .. '/empty', version), 1,
+        'version ' .. version .. ' ignores `quarto2 = false`')
+      equal(#warnings, 0, 'version ' .. version .. ' does not warn about it')
+    end
+    load_without_quarto2(tmp .. '/owned', '2.0.56', true)
+    equal(#warnings, 0, 'a project copy that replaces the bundled filter gives no `quarto2` warning')
+
     manifest(tmp .. '/loose/_extensions/local/veil')
     project(nil)
     _G.quarto.doc = { input_file = tmp .. '/loose/doc.qmd' }
@@ -3948,12 +3976,6 @@ do
         os.remove(tmp .. '/_extensions/local/veil/veil.lua')
         page_filters({ 'outer' })
         local page, output = render(engine)
-        if output:find('_quarto.withScriptFile', 1, true) then
-          -- The module needs an internal of quarto-cli. An engine without it
-          -- gets the module's own error, which is what this branch accepts.
-          io.stdout:write('skip ', description, ': ', engine, ' has no `_quarto.withScriptFile`\n')
-          goto next_engine
-        end
         check(page:find('bundled-resource/bundled-resource', 1, true) ~= nil, description, output:sub(-600))
 
         pandoc.system.make_directory(tmp .. '/_extensions/local/veil', true)
@@ -3968,6 +3990,14 @@ do
 
         page_filters({ 'outer' })
         page, output = render(engine)
+        if engine == 'q2' then
+          -- Quarto 2 gives no filter list for HTML, so the project copy alone
+          -- skips the bundled filter, and the checks that need the list do not run.
+          check(page:find('bundled-resource', 1, true) == nil and page:find('project-copy', 1, true) == nil
+            and page:find('Text.', 1, true) ~= nil,
+            engine .. ' skips the bundled filter when the project has a copy that the page does not name', output:sub(-600))
+          goto next_engine
+        end
         check(page:find('bundled-resource', 1, true) ~= nil and page:find('project-copy', 1, true) == nil,
           engine .. ' runs the bundled filter when the page does not name the project copy', output:sub(-600))
 
@@ -4019,6 +4049,68 @@ do
         end
       else
         io.stdout:write('skip ', description, ': ', engine, ' is not on the PATH\n')
+      end
+      ::next_engine::
+    end
+  end)
+end
+
+io.stdout:write('# embedded extensions in a format\n')
+
+--- `tests/fixtures/embedded-q2` is a project whose format bundles copies of
+--- iconify, code-window and typst-extras. The copy of the project has a space
+--- in its path, and one page is in a subdirectory.
+do
+  pandoc.system.with_temporary_directory('lua-modules-embedded-format', function(tmp)
+    local pages = { 'index', 'pages/sub' }
+
+    --- Render the project to one format, in its own copy.
+    --- @return string project The directory of the copy
+    --- @return string output The log of the render
+    local function render(engine, format)
+      local project = tmp .. '/' .. engine .. ' ' .. format
+      local vendored = project .. '/_extensions/outer/_vendor/quarto-lua-modules'
+      assert(os.execute('cp -R ' .. quote(here .. 'tests/fixtures/embedded-q2') .. ' ' .. quote(project)),
+        'cannot copy the project into ' .. project)
+      pandoc.system.make_directory(vendored, true)
+      assert(os.execute('cp ' .. quote(here .. 'modules/embedded.lua') .. ' ' .. quote(vendored .. '/')),
+        'cannot copy the module into ' .. vendored)
+      local log = tmp .. '/render.log'
+      os.execute('cd ' .. quote(project) .. ' && ' .. engine .. ' render --to ' .. format .. ' > ' .. quote(log) .. ' 2>&1')
+      return project, read(log)
+    end
+
+    for _, engine in ipairs({ 'quarto', 'q2' }) do
+      if not os.execute(engine .. ' --version > /dev/null 2>&1') then
+        io.stdout:write('skip ', engine, ' embedded extensions in a format: ', engine, ' is not on the PATH\n')
+        goto next_engine
+      end
+
+      local project, output = render(engine, 'outer-html')
+      for _, name in ipairs(pages) do
+        local path = project .. '/_out/' .. name .. '.html'
+        local page = read(path)
+        check(page:find('<iconify%-icon[^>]*icon="fluent%-emoji:exploding%-head"') ~= nil
+          and page:find('window.IconifyPreload=', 1, true) ~= nil,
+          engine .. ' renders the icon and runs the iconify filter on ' .. name, output:sub(-600))
+        local href = page:match('href="([^"?]*code%-window[^"?]*/style%.css)')
+        check(href ~= nil and read(pandoc.path.directory(path) .. '/' .. href) ~= ''
+          and page:find('code-with-filename', 1, true) ~= nil,
+          engine .. ' links the code-window stylesheet, and the file exists, on ' .. name, tostring(href))
+      end
+
+      -- Quarto 2 needs a Pandoc and a Typst of its own for this format.
+      if engine == 'q2' and not os.execute('pandoc --version > /dev/null 2>&1 && typst --version > /dev/null 2>&1') then
+        io.stdout:write('skip q2 embedded extensions in Typst: pandoc or typst is not on the PATH\n')
+        goto next_engine
+      end
+      project, output = render(engine, 'outer-typst')
+      for _, name in ipairs(pages) do
+        -- Quarto 1 keeps the Typst source beside the page, and Quarto 2 beside the PDF.
+        local source = read(project .. (engine == 'q2' and '/_out/' or '/') .. name .. '.typ')
+        check(source:find('#let typst-extras-watermark', 1, true) ~= nil
+          and source:find('TRIAL-WATERMARK', 1, true) ~= nil,
+          engine .. ' writes the typst-extras library and its output for ' .. name, output:sub(-600))
       end
       ::next_engine::
     end

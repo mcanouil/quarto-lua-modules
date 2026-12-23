@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- feat: `embedded.load` now loads bundled filters on Quarto 2. The new option `quarto2 = false` skips a filter that does not run there yet, with a warning.
 - fix: On Quarto 2, `engine.use_latex_package` now adds the package to the header of a LaTeX document, and no longer returns a reason.
 - fix: `engine.pdf_engine` takes the document metadata. On Quarto 2, it then returns `lualatex` when the document sets no engine, which is what Quarto 2 builds with.
 - fix: On Quarto 2, `engine.document_has_brand` ignores a `_brand.yml` file that no `brand` key names, as Quarto 2 does.
