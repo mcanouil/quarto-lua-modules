@@ -38,7 +38,6 @@ local M = {}
 -- A project copy runs where the page lists it, not where the format lists
 -- the bundled filter. The `before` option names the filters that the bundled
 -- filter must run before, and `load` warns when the copy runs after one.
--- Remove when: never.
 
 local MANIFESTS = { '_extension.yml', '_extension.yaml' }
 
@@ -346,6 +345,10 @@ end
 --- Call a function with a file on top of Quarto's script stack.
 --- `withScriptFile` keeps only the first value of its callback, so the values
 --- are packed and unpacked to keep a second value such as `false`.
+--- Engine status: undecided (q2).
+--- Reason: q2 has no `_quarto` table, and no public function that runs code with another file as the current script.
+--- Upstream: not filed
+--- Remove when: q2 gives filters a way to run a file with its own script directory.
 --- @param file string
 --- @param fn function
 --- @param element any The element that Pandoc gives to a handler
@@ -393,6 +396,10 @@ end
 --- runs after one of them. The check reads the `entryPoints` of the filter
 --- list, where Quarto puts every filter of the page with its `at:` stage.
 --- No check runs without a filter list from Quarto.
+--- Engine status: undecided (Quarto 1).
+--- Reason: Quarto 1 adds the filters of a page to the filters of the format, so a bundled filter and the project copy both run.
+--- Upstream: not filed
+--- Remove when: Quarto runs only the project copy of a bundled extension.
 --- @param name string The extension name to look for in the project, such as `veil`
 --- @param file string The absolute path of the bundled entry, in a folder named `name`
 --- @param options table|nil `{ plugin = boolean, shortcode = boolean, before = string[] }`

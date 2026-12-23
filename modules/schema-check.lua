@@ -274,8 +274,10 @@ end
 --- End the render with exit status 1 if the check that just ran reported a
 --- strict finding, and otherwise hand back what the check returns. Each public
 --- check returns through here, so it logs every finding before the one exit.
---- It exits rather than raises, because Quarto 1 logs an error raised in a
---- filter and still renders the document.
+--- Engine status: undecided (Quarto 1).
+--- Reason: Quarto 1 logs an error raised in a filter and still renders the document, so the check calls `os.exit`.
+--- Upstream: not filed
+--- Remove when: an error raised in a filter ends the render in Quarto 1.
 --- @param ... any What the check returns
 --- @return any ...
 function Checker:_settle(...)
@@ -1006,10 +1008,12 @@ end
 function M.shortcode(checker, handler)
   require_checker(checker, 'shortcode')
 
-  -- A shortcode alone in its paragraph runs in block context. Empty inlines
-  -- there leave an empty paragraph. q2 reads empty blocks as empty inlines,
-  -- so one empty `Plain` replaces the paragraph and prints nothing.
-  -- https://github.com/quarto-dev/q2/issues/1453
+  -- A shortcode alone in its paragraph runs in block context. One empty
+  -- `Plain` replaces the paragraph and prints nothing.
+  -- Engine status: workaround (q2).
+  -- Reason: q2 before q2#1499 reads empty blocks as empty inlines, which leave an empty paragraph.
+  -- Upstream: https://github.com/quarto-dev/q2/issues/1453
+  -- Remove when: q2 2.0.51, the first release with q2#1499, is the oldest supported one.
   local function nothing(context)
     if context == 'block' then
       return pandoc.Blocks({ pandoc.Plain({}) })

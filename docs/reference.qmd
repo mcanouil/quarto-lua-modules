@@ -121,7 +121,7 @@ end
 ### Routes for APIs that Quarto 2 does not have
 
 The functions below use a Quarto 1 API when it exists, and a fallback when it does not.
-Quarto 2 does not have these APIs yet.
+Quarto 2 does not have most of these APIs yet.
 A fallback that gives less than Quarto 1 returns a reason as its last value.
 The module does not warn.
 Your extension warns once, with its own name, and names the missing feature.
@@ -131,7 +131,7 @@ Your extension warns once, with its own name, and names the missing feature.
 | `string_to_blocks(source)` | `pandoc.Blocks`, reason | Parses Markdown into blocks. Quarto 1 uses `quarto.utils.string_to_blocks`, which also processes Quarto constructs such as shortcodes and callouts. Quarto 2 uses `pandoc.Blocks(quarto.markdown(source))`, which does not process them, and gives the reason `Quarto constructs in the source are not processed by this Quarto`. |
 | `decorated_code_block(block, filename)` | block | Gives a code block a file name. Quarto 1 returns `quarto.DecoratedCodeBlock({ filename = filename, code_block = block })`. Quarto 2 returns `block` with `attributes.filename` set to `filename`. |
 | `bundle_resources(dep, files)` | table, place | Adds the files to `dep.resources` in Quarto 2, and returns `dep` and `'dependency'`. Quarto 2 copies each file beside the scripts of the dependency. Quarto 1 does not change `dep`, and returns `dep` and `'document'`. |
-| `add_format_resource(file)` | nothing | Calls `quarto.doc.add_format_resource(file)` in Quarto 1, which copies the file beside the document. Does nothing in Quarto 2. |
+| `add_format_resource(file)` | nothing | Calls `quarto.doc.add_format_resource(file)` in Quarto 1, which copies the file beside the document. In Quarto 2, the file is used only in a build with LaTeX. For HTML, Quarto 2 gives the warning Q-16-17 and does not copy the file. |
 | `add_html_dependency(dep)` | nothing | Calls `quarto.doc.add_html_dependency(dep)`. Quarto 2 drops the `head` of a dependency, so in Quarto 2 the `head` is removed and sent through `quarto.doc.include_text('in-header', head)`. |
 | `brand()` | table or `nil`, reason | Returns `quarto.brand` in Quarto 1. Returns `nil` and the reason `this Quarto exposes no brand to Lua` in Quarto 2. |
 | `document_has_brand(meta)` | `boolean` | Returns `true` when the `brand` metadata is set, or when the project directory (`quarto.project.directory`) has a `_brand.yml` or `_brand.yaml` file or a `_brand/` directory. Returns `false` when the metadata sets `brand: false` in Quarto 1. Quarto 2 stops the render for `brand: false`. Otherwise, gives the same value on both engines. |
@@ -182,6 +182,43 @@ function Pandoc(doc)
   engine.add_format_resource('ding.mp3')
 end
 ```
+
+### Add a route, and state its engine status
+
+A route is code that exists because Quarto 1 and Quarto 2 behave differently.
+When you add a route to a module, write an engine status block in the comment above it.
+In a block, q2 is Quarto 2.
+
+```lua
+--- Engine status: undecided (q2).
+--- Reason: q2 has no `quarto.doc.use_latex_package`.
+--- Upstream: not filed
+--- Remove when: q2 gives `quarto.doc.use_latex_package` to filters.
+```
+
+Write each key on its own line, in this order.
+The engine in brackets is `q2` or `Quarto 1`.
+
+| Status | Meaning | `Upstream` | `Remove when` |
+| --- | --- | --- | --- |
+| `workaround` | A gap or a bug that the Quarto maintainers are expected to fix. | A link, or `not filed` | Required |
+| `by design` | The maintainers decided on the difference, so the route is permanent. | A link to the decision | Not allowed |
+| `undecided` | No position of the maintainers is known. Treat the route as a workaround. | A link, or `not filed` | Required |
+
+: Engine statuses. {.striped .hover tbl-colwidths="[15,45,25,15]"}
+
+If a public function of `engine.lua` has no engine branch, write only the line `Engine status: none.`.
+For a link to a source file, use the address that contains the commit.
+
+To list the blocks and check them, run this command at the root of the `quarto-lua-modules` repository:
+
+```bash
+scripts/engine-status.sh modules
+```
+
+The command fails when a block is not complete, when a public function of `engine.lua` has no block, or when an engine test has no block above it.
+With `--upstream`, it also prints the state of each linked GitHub issue.
+A closed issue is a sign that you can remove the workaround.
 
 ## git.lua
 

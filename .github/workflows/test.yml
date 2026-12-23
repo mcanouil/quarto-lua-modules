@@ -80,7 +80,11 @@ jobs:
 
       # The vendoring script is released beside the modules, so it is checked
       # the same way: its own tests, and shellcheck over the script and the suite.
-      - name: Check the vendoring script
+      # engine-status.sh also runs on the modules, and fails when an engine
+      # branch has no status block. It uses no network here.
+      - name: Check the scripts and the engine status blocks
         run: |
           tests/vendor.sh
-          shellcheck scripts/vendor.sh tests/vendor.sh
+          tests/engine-status.sh
+          scripts/engine-status.sh modules
+          shellcheck scripts/*.sh tests/*.sh
