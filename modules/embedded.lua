@@ -27,9 +27,9 @@ local M = {}
 -- The module skips the bundled filter only when the page runs a filter from
 -- the project copy, which it reads from Quarto's internal
 -- `param('quarto-filters')`. A copy that the page does not name leaves the
--- bundled filter on. Without that list, a project copy alone skips the
--- bundled filter. Quarto 2 gives no list, except to the filters after `quarto`
--- in Typst.
+-- bundled filter on. Quarto 2 gives that parameter only to the filters after
+-- `quarto` in Typst. For the others, the module reads the `filters` metadata.
+-- Without either, a project copy alone skips the bundled filter.
 --
 -- Only filters go through `load`. Quarto adds a Reveal.js plugin that the page
 -- names to the plugins of the format, and loads the shortcodes of every
@@ -200,12 +200,140 @@ local function filter_list()
   return nil
 end
 
---- Tell whether the page runs a filter from a directory.
+--- Tell whether Quarto 2 runs the filter, from `quarto.version`.
+--- Quarto 1 development builds report 99.9.9, so 99 and above is Quarto 1.
+--- For Typst, Quarto 2 runs the filters after `quarto` inside Pandoc, where the
+--- version is 0.
+--- Engine status: none.
+--- @return boolean is_quarto2 False for Quarto 1, and when the version is missing
+local function is_quarto2()
+  local version = quarto.version
+  return version ~= nil and (version < '1' or (version >= '2' and version < '99'))
+end
+
+--- The text of one entry of the `filters` metadata: a name or a path.
+--- An entry is text, or a table with a `path` and a stage.
+--- @param entry any
+--- @return string
+local function filter_text(entry)
+  if type(entry) == 'table' and entry.path ~= nil then
+    entry = entry.path
+  end
+  return (pandoc.utils.stringify(entry):gsub('\\', '/'))
+end
+
+--- Remove each `folder/..` pair from a path.
+--- @param path string
+--- @return string
+local function without_parents(path)
+  local count
+  path = pandoc.path.normalize(path):gsub('\\', '/')
+  repeat
+    path, count = path:gsub('[^/]+/%.%./', '', 1)
+  until count == 0
+  return path
+end
+
+--- Find the file that a path in the `filters` metadata names.
+--- The path starts from the folder of the file that holds it, and the metadata
+--- does not say which file that is. So this tries each folder from the page up
+--- to the project directory. A path that starts with `/` can also start from
+--- the project directory.
+--- @param text string
+--- @param roots table<integer, string> The folders to try
+--- @return string|nil The path of a file that exists, or nil when there is none
+local function filter_file(text, roots)
+  local candidates = { text }
+  if text:sub(1, 1) == '/' then
+    candidates[2] = roots[#roots] and roots[#roots] .. text
+  elseif pandoc.path.is_relative(text) then
+    candidates = {}
+    for index, root in ipairs(roots) do
+      candidates[index] = without_parents(root .. '/' .. text)
+    end
+  end
+  for _, candidate in ipairs(candidates) do
+    local handle = io.open(candidate, 'r')
+    if handle ~= nil then
+      handle:close()
+      return candidate
+    end
+  end
+  return nil
+end
+
+--- Tell whether the `filters` metadata names the project copy of an extension.
+--- The metadata holds the filters of the page, the project and the format, as
+--- they are written: `veil`, `owner/veil`, or a path.
 --- @param dir string The directory of the project copy
---- @return boolean|nil True or false, or nil when Quarto gives no list
-local function page_runs_from(dir)
+--- @param name string The extension name
+--- @return boolean|nil True or false, or nil when the metadata cannot tell
+local function metadata_names(dir, name)
+  local get = quarto.metadata and quarto.metadata.get
+  local listed = get and get('filters')
+  if type(listed) ~= 'table' then
+    return nil
+  end
+  local roots = search_roots()
+  local unknown = false
+  for _, entry in ipairs(listed) do
+    local text = filter_text(entry)
+    if text == name or text:match('^[^/]+/([^/]+)$') == name then
+      return true
+    end
+    local file = filter_file(text, roots)
+    if file ~= nil and inside(file, dir) then
+      return true
+    end
+    if file == nil and ('/' .. text):find('/' .. name .. '/', 1, true) then
+      unknown = true
+    end
+  end
+  if unknown then
+    return nil
+  end
+  return false
+end
+
+--- Find a copy of an extension in the filter list, for a filter that has no
+--- project directory to search.
+--- Engine status: undecided (q2).
+--- Reason: for Typst, q2 runs the filters after `quarto` without `quarto.project.directory`, and `quarto.doc.input_file` is not the page.
+--- Upstream: not filed
+--- Remove when: q2 gives those filters the project directory and the input file.
+--- @param name string The extension name
+--- @param file string The absolute path of the bundled entry
+--- @return string|nil The directory of the copy, or nil when the list names none
+local function find_listed_copy(name, file)
+  local listed = is_quarto2() and filter_list()
+  if not listed or type(listed.entryPoints) ~= 'table' then
+    return nil
+  end
+  local bundled = without_parents(pandoc.path.directory(file))
+  for _, filter in ipairs(listed.entryPoints) do
+    local path = type(filter) == 'table' and filter.path
+    local dir = type(path) == 'string' and without_parents(pandoc.path.directory(path))
+    if dir and dir ~= bundled and pandoc.path.filename(dir) == name and has_manifest(dir) then
+      return dir
+    end
+  end
+  return nil
+end
+
+--- Tell whether the page runs a filter from a directory.
+--- Engine status: undecided (q2).
+--- Reason: q2 gives the filter list of Quarto 1 only to the filters after `quarto` in Typst. For the others, the public `filters` metadata holds the names as the author wrote them.
+--- Upstream: not filed
+--- Remove when: both engines give filters a public list of the resolved filters of the page.
+--- @param dir string The directory of the project copy
+--- @param name string The extension name
+--- @return boolean|nil True or false, or nil when Quarto does not tell
+local function page_runs_from(dir, name)
   local listed = filter_list()
   if listed == nil then
+    if is_quarto2() then
+      return metadata_names(dir, name)
+    end
     return nil
   end
   for _, key in ipairs(FILTER_KEYS) do
@@ -344,17 +472,6 @@ local function plugin_check(name, copy, in_filters)
   }
 end
 
---- Tell whether Quarto 2 runs the filter, from `quarto.version`.
---- Quarto 1 development builds report 99.9.9, so 99 and above is Quarto 1.
---- For Typst, Quarto 2 runs the filters after `quarto` inside Pandoc, where the
---- version is 0.
---- Engine status: none.
---- @return boolean is_quarto2 False for Quarto 1, and when the version is missing
-local function is_quarto2()
-  local version = quarto.version
-  return version ~= nil and (version < '1' or (version >= '2' and version < '99'))
-end
-
 --- The fields of an HTML dependency that list files.
 --- @type string[]
 local DEPENDENCY_FILES = { 'stylesheets', 'scripts', 'resources' }
@@ -414,18 +531,33 @@ local function with_paths_from(file, fn, element)
     end
     return resolve_path(path)
   end
-
-  utils.resolve_path = absolute
-  doc.include_file = function(location, path)
+  local function include_from(location, path)
     return include_file(location, absolute(path))
   end
-  doc.add_html_dependency = function(dep)
+  local function add_dependency_from(dep)
     return add_html_dependency(absolute_dependency(dep, absolute))
   end
+
+  -- Quarto also gives each function a camel case name.
+  local originals = {}
+  for index, route in ipairs({
+    { utils, 'resolve_path', absolute },
+    { utils, 'resolvePath', absolute },
+    { doc, 'include_file', include_from },
+    { doc, 'includeFile', include_from },
+    { doc, 'add_html_dependency', add_dependency_from },
+    { doc, 'addHtmlDependency', add_dependency_from },
+  }) do
+    local api, key, replacement = table.unpack(route)
+    originals[index] = { api, key, api[key] }
+    if api[key] ~= nil then
+      api[key] = replacement
+    end
+  end
   local results = table.pack(fn(element))
-  utils.resolve_path = resolve_path
-  doc.include_file = include_file
-  doc.add_html_dependency = add_html_dependency
+  for _, original in ipairs(originals) do
+    original[1][original[2]] = original[3]
+  end
   return table.unpack(results, 1, results.n)
 end
 
@@ -470,8 +602,8 @@ local function wrap_filter(file, filter)
 end
 
 --- Load a bundled filter, or skip it when the page runs a filter from the
---- project's own copy. Without a filter list from Quarto, a project copy
---- alone skips the bundled filter.
+--- project's own copy. When Quarto does not tell which filters the page names,
+--- a project copy alone skips the bundled filter, and Quarto 2 warns.
 --- The entry runs in its own environment, with `PANDOC_SCRIPT_FILE` set to
 --- its path, as Quarto runs a filter. An entry that returns nothing gives the
 --- functions it defines as its filter.
@@ -486,7 +618,8 @@ end
 --- that the bundled filter runs before, `load` warns when the project copy
 --- runs after one of them. The check reads the `entryPoints` of the filter
 --- list, where Quarto puts every filter of the page with its `at:` stage.
---- No check runs without a filter list from Quarto.
+--- The `before` check needs the filter list of `param('quarto-filters')`, and
+--- the `plugin` check does not run on Quarto 2.
 --- With `options.quarto2 = false`, for a bundled filter that does not run on
 --- Quarto 2 yet, `load` skips the filter there and warns. Quarto 1 ignores it.
 --- Engine status: undecided (Quarto 1).
@@ -516,11 +649,15 @@ function M.load(name, file, options)
         " such as { 'code-window' }, but has " .. tostring(filter_name) .. '.')
     end
   end
-  local copy = find_project_copy(name)
+  local copy = find_project_copy(name) or find_listed_copy(name, file)
   local check
   if copy ~= nil then
-    local runs = page_runs_from(copy)
-    if runs ~= nil and options.plugin then
+    local runs = page_runs_from(copy, name)
+    -- Engine status: undecided (q2).
+    -- Reason: q2 gives the plugins of the format as paths, like those that a page names, so the check would warn when the page names neither.
+    -- Upstream: not filed
+    -- Remove when: q2 lets a filter tell the plugins of the format from those of the page.
+    if runs ~= nil and options.plugin and not is_quarto2() then
       check = plugin_check(name, copy, runs)
     end
     if runs == false and options.shortcode then
@@ -538,6 +675,12 @@ function M.load(name, file, options)
       end
       quarto.log.debug('[embedded] ' .. name .. ' is skipped: the page runs the project copy in ' .. copy .. '.')
       return { check }
+    end
+    if runs == nil and is_quarto2() then
+      quarto.log.warning('[embedded] ' .. name .. ' is skipped: the project has a copy in ' .. copy ..
+        ', and `filters` does not show if the page runs it. Name the copy as `' .. name ..
+        '` in `filters`, or remove it.')
+      return {}
     end
     if runs == nil then
       quarto.log.debug('[embedded] ' .. name .. ' is skipped: this Quarto gives no filter list, so the project copy in ' .. copy .. ' wins.')

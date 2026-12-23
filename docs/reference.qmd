@@ -74,10 +74,16 @@ Loads a filter that an extension bundles, and skips it when the page runs the pr
 On Quarto 2, three functions start from the folder of the bundled filter: `quarto.utils.resolve_path`, `quarto.doc.include_file` and `quarto.doc.add_html_dependency`.
 Any other function that takes a relative path starts from the folder of the wrapper, so give it a path from `quarto.utils.resolve_path`.
 
-Quarto 2 does not tell a filter which filters the page names, except to the filters that run after `quarto` in Typst.
-Without that list, a project copy turns the bundled filter off, even if the page does not name the copy.
-The checks of `plugin`, `shortcode` and `before` do not run.
-Quarto 2 does not show the warnings of the filters that run after `quarto` in Typst.
+On Quarto 2, `load` finds the project copy in the `filters` metadata, by its name, by its owner and name, or by its path.
+The path must start from the folder of the page, from a folder above it in the project, or from the project directory.
+If `load` cannot match a path to a file, it skips the bundled filter and warns.
+The `plugin` and `before` checks do not run.
+
+For Typst, Quarto 2 runs the filters after `quarto` in another place, with three limits:
+
+- `load` sees a project copy only when the page names it.
+- If the page gives the copy a stage before `quarto`, both the copy and the bundled filter run.
+- Quarto 2 does not show their warnings.
 
 ## engine.lua
 

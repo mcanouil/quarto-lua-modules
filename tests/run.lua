@@ -3647,6 +3647,7 @@ do
       _G.quarto.version = pandoc.types.Version(version)
       _G.quarto.utils = { resolve_path = function(path) return path end }
       _G.quarto.doc = {}
+      _G.quarto.metadata = { get = function() return pandoc.List({ 'veil' }) end }
       _G._quarto = not without_internal and internal or nil
       warnings = {}
       local loaded = embedded.load('veil', entry, { quarto2 = false })
@@ -3668,6 +3669,38 @@ do
     end
     load_without_quarto2(tmp .. '/owned', '2.0.56', true)
     equal(#warnings, 0, 'a project copy that replaces the bundled filter gives no `quarto2` warning')
+
+    -- On Quarto 2, the paths of the bundled entry start from its own folder.
+    do
+      local alias_entry = tmp .. '/bundled/veil/alias.lua'
+      write(alias_entry, table.concat({
+        'return { Meta = function()',
+        '  local utils, doc = quarto.utils, quarto.doc',
+        '  doc.include_file("in-header", "a.html")',
+        '  doc.includeFile("in-header", "b.html")',
+        '  doc.addHtmlDependency({ name = "d", stylesheets = { "c.css" } })',
+        '  return { utils.resolve_path("x"), utils.resolvePath("y"), utils.resolve_path("/z") }',
+        'end }',
+      }, '\n'))
+      project(tmp .. '/empty')
+      _G.quarto.version = pandoc.types.Version('2.0.56')
+      local calls = {}
+      local function identity(path) return path end
+      local function include(_, path) calls[#calls + 1] = path end
+      local function depend(dep) calls[#calls + 1] = dep.stylesheets[1] end
+      _G.quarto.utils = { resolve_path = identity, resolvePath = identity }
+      _G.quarto.doc = { include_file = include, includeFile = include, addHtmlDependency = depend,
+        add_html_dependency = depend }
+      local paths = embedded.load('veil', alias_entry)[1].Meta(nil)
+      local dir = tmp .. '/bundled/veil/'
+      equal(table.concat(paths, ' '), dir .. 'x ' .. dir .. 'y /z',
+        'on Quarto 2, `resolve_path` and `resolvePath` start from the folder of the bundled entry')
+      equal(table.concat(calls, ' '), dir .. 'a.html ' .. dir .. 'b.html ' .. dir .. 'c.css',
+        'on Quarto 2, `include_file` and the camel case names do the same')
+      check(_G.quarto.utils.resolve_path == identity and _G.quarto.utils.resolvePath == identity
+        and _G.quarto.doc.includeFile == include and _G.quarto.doc.addHtmlDependency == depend,
+        'the Quarto functions come back after a call')
+    end
 
     manifest(tmp .. '/loose/_extensions/local/veil')
     project(nil)
@@ -3763,6 +3796,79 @@ do
     _G.param = function() error('params are not ready') end
     local raised_ok, raised = pcall(skipped_in, tmp .. '/owned')
     check(raised_ok and raised == true, 'a filter list that raises an error keeps the copy first', tostring(raised))
+
+    -- Quarto 2 gives no `quarto-filters` parameter to its own filters. The
+    -- `filters` metadata lists what the page, the project and the format name,
+    -- as they wrote it.
+    _G.param = nil
+    write(owned_copy .. '/veil.lua', 'return {}')
+    pandoc.system.make_directory(tmp .. '/owned/posts', true)
+
+    --- Load in the owned project, from a page in a subdirectory, on Quarto 2.
+    local function skipped_with_metadata(entries)
+      project(tmp .. '/owned')
+      _G.quarto.version = pandoc.types.Version('2.0.56')
+      _G.quarto.utils = { resolve_path = function(path) return path end }
+      _G.quarto.doc = { input_file = tmp .. '/owned/posts/doc.qmd' }
+      _G.quarto.metadata = { get = function(key) return key == 'filters' and entries or nil end }
+      warnings = {}
+      return next(embedded.load('veil', entry)) == nil
+    end
+
+    local wrapper = '_extensions/outer/bundled/veil.lua'
+    local in_page = '../_extensions/local/veil/veil.lua'
+    for _, case in ipairs({
+      { 'its name', 'veil' },
+      { 'its name as Inlines', pandoc.Inlines({ pandoc.Str('veil') }) },
+      { 'its owner and name', 'local/veil' },
+      { 'a path from the page', in_page },
+      { 'a path from the project', '_extensions/local/veil/veil.lua' },
+      { 'a path from the root of the project', '/_extensions/local/veil/veil.lua' },
+      { 'an absolute path', owned_copy .. '/veil.lua' },
+      { 'a path and a stage', { path = in_page, at = 'post-quarto' } },
+      { 'its name and a stage', { path = pandoc.Inlines({ pandoc.Str('veil') }), at = 'post-quarto' } },
+    }) do
+      check(skipped_with_metadata(pandoc.List({ wrapper, case[2] })) and #warnings == 0,
+        'the `filters` metadata names the copy by ' .. case[1], warnings[1])
+    end
+    for _, case in ipairs({
+      { 'only the wrapper', wrapper },
+      { 'a longer name', 'myveil' },
+      { 'a file with the name of the extension', '../veil.lua' },
+      { 'the bundled entry', entry },
+    }) do
+      check(not skipped_with_metadata(pandoc.List({ wrapper, case[2] })) and #warnings == 0,
+        'the `filters` metadata with ' .. case[1] .. ' leaves the bundled filter on', warnings[1])
+    end
+    for description, entries in pairs({
+      ['a path that no folder of the page resolves'] = pandoc.List({ wrapper, 'elsewhere/veil/veil.lua' }),
+      ['no list'] = false,
+    }) do
+      check(skipped_with_metadata(entries) and #warnings == 1
+        and warnings[1]:find('[embedded] veil', 1, true) == 1 and warnings[1]:find(owned_copy, 1, true) ~= nil,
+        'on Quarto 2, ' .. description .. ' skips the bundled filter and warns once', warnings[1])
+    end
+
+    -- Quarto 2 does not tell the plugins of the format from those of the page.
+    _G.quarto.metadata.get = function() return pandoc.List({ wrapper, 'veil' }) end
+    equal(#embedded.load('veil', entry, { plugin = true }), 0, 'on Quarto 2, the plugin option adds no check')
+
+    -- For Typst, Quarto 2 runs the filters after `quarto` without a project
+    -- directory, but with the resolved filter list.
+    for _, case in ipairs({
+      { 'names the copy', owned_copy .. '/veil.lua', true },
+      { 'does not name the copy', tmp .. '/format/bundled/veil.lua', false },
+      { 'names the bundled entry', tmp .. '/bundled/other/../veil/veil.lua', false },
+    }) do
+      filters({ { at = 'post-quarto', path = case[2] } })
+      project(nil)
+      _G.quarto.version = pandoc.types.Version('0')
+      _G.quarto.utils = { resolve_path = function(path) return path end }
+      _G.quarto.doc = { input_file = tmp .. '/owned' }
+      equal(next(embedded.load('veil', entry)) == nil, case[3],
+        'without a project directory on Quarto 2, a list that ' .. case[1]
+          .. (case[3] and ' turns the bundled filter off' or ' leaves the bundled filter on'))
+    end
 
     -- A bundled filter can need to run before another filter of the format.
     -- A project copy runs where the page lists it, so `before` makes `load`
@@ -3990,16 +4096,39 @@ do
 
         page_filters({ 'outer' })
         page, output = render(engine)
-        if engine == 'q2' then
-          -- Quarto 2 gives no filter list for HTML, so the project copy alone
-          -- skips the bundled filter, and the checks that need the list do not run.
-          check(page:find('bundled-resource', 1, true) == nil and page:find('project-copy', 1, true) == nil
-            and page:find('Text.', 1, true) ~= nil,
-            engine .. ' skips the bundled filter when the project has a copy that the page does not name', output:sub(-600))
-          goto next_engine
-        end
         check(page:find('bundled-resource', 1, true) ~= nil and page:find('project-copy', 1, true) == nil,
           engine .. ' runs the bundled filter when the page does not name the project copy', output:sub(-600))
+
+        -- Each way to name the copy, from a page in a subdirectory. Quarto 1
+        -- lists a path as it is written, so `load` does not see that it is in
+        -- the copy, and both filters run. Only Quarto 2 checks the paths.
+        pandoc.system.make_directory(tmp .. '/posts', true)
+        for _, case in ipairs({
+          { 'by its owner and name', page = 'local/veil' },
+          { 'by a path', q2 = true, page = '../_extensions/local/veil/veil.lua' },
+          { 'by a path and a stage', q2 = true, page = '{ path: ../_extensions/local/veil/veil.lua, at: post-quarto }' },
+          { 'by its name and a stage', page = '{ path: veil, at: post-quarto }' },
+          { 'by its name in `_quarto.yml`', project = 'veil' },
+          { 'by a path in `_quarto.yml`', q2 = true, project = '_extensions/local/veil/veil.lua' },
+        }) do
+          if engine == 'q2' or not case.q2 then
+            write(tmp .. '/_quarto.yml', 'project:\n  type: default\n'
+              .. (case.project and 'filters:\n  - outer\n  - ' .. case.project .. '\n' or ''))
+            write(tmp .. '/posts/doc.qmd', '---\ntitle: Probe\nformat: html\n'
+              .. (case.page and 'filters:\n  - outer\n  - "@"\n' or ''):gsub('"@"', case.page or '') .. '---\n\nText.\n')
+            os.remove(tmp .. '/posts/doc.html')
+            os.execute('cd ' .. quote(tmp) .. ' && ' .. engine .. ' render posts/doc.qmd > render.log 2>&1')
+            page, output = read(tmp .. '/posts/doc.html'), read(tmp .. '/render.log')
+            check(page:find('project-copy', 1, true) ~= nil and page:find('bundled-resource', 1, true) == nil,
+              engine .. ' runs only the project copy when it is named ' .. case[1], output:sub(-600))
+          end
+        end
+        write(tmp .. '/_quarto.yml', 'project:\n  type: default\n')
+
+        -- The plugin check does not run on Quarto 2.
+        if engine == 'q2' then
+          goto next_engine
+        end
 
         -- A copy that also gives a Reveal.js plugin, named in only one list.
         do
@@ -4065,16 +4194,22 @@ do
     local pages = { 'index', 'pages/sub' }
 
     --- Render the project to one format, in its own copy.
+    --- `change` can edit the copy before the render.
     --- @return string project The directory of the copy
     --- @return string output The log of the render
-    local function render(engine, format)
-      local project = tmp .. '/' .. engine .. ' ' .. format
+    local renders = 0
+    local function render(engine, format, change)
+      renders = renders + 1
+      local project = tmp .. '/' .. engine .. ' ' .. format .. ' ' .. renders
       local vendored = project .. '/_extensions/outer/_vendor/quarto-lua-modules'
       assert(os.execute('cp -R ' .. quote(here .. 'tests/fixtures/embedded-q2') .. ' ' .. quote(project)),
         'cannot copy the project into ' .. project)
       pandoc.system.make_directory(vendored, true)
       assert(os.execute('cp ' .. quote(here .. 'modules/embedded.lua') .. ' ' .. quote(vendored .. '/')),
         'cannot copy the module into ' .. vendored)
+      if change then
+        change(project)
+      end
       local log = tmp .. '/render.log'
       os.execute('cd ' .. quote(project) .. ' && ' .. engine .. ' render --to ' .. format .. ' > ' .. quote(log) .. ' 2>&1')
       return project, read(log)
@@ -4095,8 +4230,8 @@ do
           engine .. ' renders the icon and runs the iconify filter on ' .. name, output:sub(-600))
         local href = page:match('href="([^"?]*code%-window[^"?]*/style%.css)')
         check(href ~= nil and read(pandoc.path.directory(path) .. '/' .. href) ~= ''
-          and page:find('code-with-filename', 1, true) ~= nil,
-          engine .. ' links the code-window stylesheet, and the file exists, on ' .. name, tostring(href))
+          and page:find('cw-style-', 1, true) ~= nil,
+          engine .. ' links the code-window stylesheet, and writes the code-window script, on ' .. name, tostring(href))
       end
 
       -- Quarto 2 needs a Pandoc and a Typst of its own for this format.
@@ -4111,6 +4246,20 @@ do
         check(source:find('#let typst-extras-watermark', 1, true) ~= nil
           and source:find('TRIAL-WATERMARK', 1, true) ~= nil,
           engine .. ' writes the typst-extras library and its output for ' .. name, output:sub(-600))
+      end
+
+      -- A project copy of typst-extras, which runs after `quarto`. Each filter
+      -- that runs writes the library once.
+      for _, case in ipairs({ { 'names', 'filters: [typst-extras]\n' }, { 'does not name', '' } }) do
+        project = render(engine, 'outer-typst', function(dir)
+          pandoc.system.make_directory(dir .. '/_extensions/mcanouil', true)
+          assert(os.execute('cp -R ' .. quote(dir .. '/_extensions/outer/_extensions/mcanouil/typst-extras') .. ' '
+            .. quote(dir .. '/_extensions/mcanouil/')), 'cannot copy typst-extras into ' .. dir)
+          write(dir .. '/pages/sub.qmd', '---\ntitle: Sub\nformat:\n  outer-typst:\n    keep-typ: true\n' .. case[2] .. '---\n\nText.\n')
+        end)
+        local source = read(project .. (engine == 'q2' and '/_out/' or '/') .. 'pages/sub.typ')
+        local _, count = source:gsub('#let typst%-extras%-watermark', '')
+        equal(count, 1, engine .. ' runs typst-extras once in Typst when a page ' .. case[1] .. ' the project copy')
       end
       ::next_engine::
     end
