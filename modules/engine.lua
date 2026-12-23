@@ -41,11 +41,6 @@ local M = {}
 --- @return table The loaded module
 local function load_sibling(filename)
   local name = filename:gsub('%.lua$', '')
-  if not (debug and debug.getinfo) then
-    -- q2 has no `debug` library, and its `require` looks in the directory of
-    -- the module being loaded first.
-    return require(name)
-  end
   local source = debug.getinfo(1, 'S').source:sub(2)
   local dir = source:match('(.*[/\\])') or ''
   -- Outside a Quarto filter, which adds a searcher for absolute paths,
@@ -132,6 +127,14 @@ local UNSET_REASON = 'QUARTO_EXECUTE_INFO is unset'
 local function is_quarto1()
   local version = quarto and quarto.version
   return version ~= nil and version >= '1' and (version < '2' or version >= '99')
+end
+
+--- Tell whether Quarto 2 runs the filter, from `quarto.version`.
+--- Not the opposite of `is_quarto1`: both are false when the version is missing.
+--- Engine status: none.
+--- @return boolean is_quarto2 False for Quarto 1, and when the version is missing
+local function is_quarto2()
+  return quarto_field('version') ~= nil and not is_quarto1()
 end
 
 --- Read a YAML file of the project directory, as `<stem>.yml` or `<stem>.yaml`.
@@ -463,8 +466,10 @@ end
 
 --- Parse Markdown into blocks.
 --- Quarto 1 has `quarto.utils.string_to_blocks`, which also processes Quarto
---- constructs such as shortcodes and callouts. Quarto 2 has `quarto.markdown`,
---- which does not.
+--- constructs such as shortcodes and callouts. In Quarto 2, `pandoc.read`
+--- parses the text. Quarto 2 then processes the constructs in the blocks that a
+--- filter returns, but not in the blocks that a shortcode returns. The function
+--- cannot tell the two apart, so it gives the reason for both.
 --- Engine status: undecided (q2).
 --- Reason: q2 has no `quarto.utils.string_to_blocks`. An early plan of its Lua API lists the function for later.
 --- Upstream: not filed
@@ -472,18 +477,14 @@ end
 --- @param source string The Markdown text
 --- @return pandoc.Blocks blocks The parsed blocks
 --- @return string|nil reason 'Quarto constructs in the source are not processed by this Quarto'
----   when `quarto.markdown` is used
+---   when `quarto.utils.string_to_blocks` is missing
 --- @usage local blocks, reason = engine.string_to_blocks(text)
 function M.string_to_blocks(source)
   local string_to_blocks = quarto_field('utils', 'string_to_blocks')
   if string_to_blocks ~= nil then
     return string_to_blocks(source), nil
   end
-  local markdown = quarto_field('markdown')
-  if markdown == nil then
-    error('engine.string_to_blocks: this Quarto has neither quarto.utils.string_to_blocks nor quarto.markdown', 2)
-  end
-  return pandoc.Blocks(markdown(source)), 'Quarto constructs in the source are not processed by this Quarto'
+  return pandoc.read(source, 'markdown').blocks, 'Quarto constructs in the source are not processed by this Quarto'
 end
 
 --- Give a code block a file name.
@@ -591,8 +592,9 @@ function M.brand()
 end
 
 --- Tell whether the document has a brand.
---- A brand comes from the `brand` metadata, or from a `_brand.yml` or
---- `_brand.yaml` file or a `_brand/` directory in the project directory.
+--- A brand comes from the `brand` metadata. In Quarto 1, it also comes from a
+--- `_brand.yml` or `_brand.yaml` file or a `_brand/` directory in the project
+--- directory.
 --- `brand: false` turns the brand off, so it gives false whatever the
 --- project has.
 --- Engine status: by design (q2).
@@ -609,6 +611,9 @@ function M.document_has_brand(meta)
   if brand ~= nil then
     return true
   end
+  if is_quarto2() then
+    return false
+  end
   local dir = quarto_field('project', 'directory')
   if str.is_empty(dir) then
     return false
@@ -622,37 +627,57 @@ function M.document_has_brand(meta)
 end
 
 --- Get the PDF engine of the document.
+--- Pass the metadata: without it, Quarto 2 gives `pdflatex` both for a document
+--- that sets `pdflatex` and for a document that sets no engine.
 --- Engine status: workaround (q2).
 --- Reason: q2 gives `pdflatex` when the document sets no engine, but builds the PDF with LuaLaTeX.
 --- Upstream: not filed
 --- Remove when: `quarto.doc.pdf_engine()` of q2 gives the engine that builds the PDF.
---- @return string|nil engine The value of `quarto.doc.pdf_engine()`, or nil when this Quarto has none
+--- @param meta table|nil The document metadata
+--- @return string|nil engine The value of `quarto.doc.pdf_engine()`, or `lualatex` when Quarto 2 gives
+---   `pdflatex` and `meta` has no `pdf-engine`. Nil when this Quarto has no such function
 --- @return string|nil reason 'this Quarto has no quarto.doc.pdf_engine' when the function is missing
---- @usage local pdf_engine, reason = engine.pdf_engine()
-function M.pdf_engine()
+--- @usage local pdf_engine, reason = engine.pdf_engine(doc.meta)
+function M.pdf_engine(meta)
   local pdf_engine = quarto_field('doc', 'pdf_engine')
   if pdf_engine == nil then
     return nil, 'this Quarto has no quarto.doc.pdf_engine'
   end
-  return pdf_engine(), nil
+  local name = pdf_engine()
+  if is_quarto2() and name == 'pdflatex' and meta ~= nil and meta['pdf-engine'] == nil then
+    return 'lualatex', nil
+  end
+  return name, nil
 end
 
+--- The `FORMAT` values of a LaTeX document in Quarto 2.
+local LATEX_FORMATS = { latex = true, beamer = true, pdf = true }
+
+--- The LaTeX packages that `M.use_latex_package` added to the header itself.
+local latex_packages = {}
+
 --- Add a LaTeX package to the document.
+--- When `quarto.doc.use_latex_package` is missing, a `\usepackage` line goes in
+--- the header. As in Quarto 1, the first call for a package sets its options,
+--- and an output that is not LaTeX does not change.
 --- Engine status: undecided (q2).
 --- Reason: q2 has no `quarto.doc.use_latex_package`. An early plan of its Lua API lists the function for later.
 --- Upstream: not filed
 --- Remove when: q2 gives `quarto.doc.use_latex_package` to filters.
 --- @param name string The package name
 --- @param options string|nil The package options
---- @return boolean used True when the package was added
---- @return string|nil reason 'this Quarto has no quarto.doc.use_latex_package' when the function is missing
---- @usage local used, reason = engine.use_latex_package('xcolor', 'dvipsnames')
+--- @return boolean used Always true: both engines have a route
+--- @return string|nil reason Always nil
+--- @usage engine.use_latex_package('xcolor', 'dvipsnames')
 function M.use_latex_package(name, options)
   local use = quarto_field('doc', 'use_latex_package')
-  if use == nil then
-    return false, 'this Quarto has no quarto.doc.use_latex_package'
+  if use ~= nil then
+    use(name, options)
+  elseif LATEX_FORMATS[FORMAT] and not latex_packages[name] then
+    latex_packages[name] = true
+    local option_list = options and '[' .. options .. ']' or ''
+    quarto.doc.include_text('in-header', '\\usepackage' .. option_list .. '{' .. name .. '}')
   end
-  use(name, options)
   return true, nil
 end
 

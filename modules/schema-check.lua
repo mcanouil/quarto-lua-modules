@@ -59,11 +59,6 @@ local M = {}
 --- @return table The loaded module
 local function load_sibling(filename)
   local name = filename:gsub('%.lua$', '')
-  if not (debug and debug.getinfo) then
-    -- q2 has no `debug` library, and its `require` looks in the directory of
-    -- the module being loaded first.
-    return require(name)
-  end
   local source = debug.getinfo(1, 'S').source:sub(2)
   local dir = source:match('(.*[/\\])') or ''
   -- Outside a Quarto filter, which adds a searcher for absolute paths,
@@ -670,7 +665,7 @@ end
 --- @param args table<integer, any> Positional arguments
 --- @param kwargs table<string, any> Key-value options for the call
 --- @return boolean complete `false` when a required argument is missing, `true` otherwise
---- @usage if not checker:call('iconify', args, kwargs) then return pandoc.Null() end
+--- @usage if not checker:call('iconify', args, kwargs) then return {} end
 function Checker:call(name, args, kwargs)
   --- @type table|nil
   local loaded = self.schema

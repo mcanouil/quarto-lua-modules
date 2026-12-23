@@ -128,22 +128,23 @@ Your extension warns once, with its own name, and names the missing feature.
 
 | Function | Returns | What it does |
 | --- | --- | --- |
-| `string_to_blocks(source)` | `pandoc.Blocks`, reason | Parses Markdown into blocks. Quarto 1 uses `quarto.utils.string_to_blocks`, which also processes Quarto constructs such as shortcodes and callouts. Quarto 2 uses `pandoc.Blocks(quarto.markdown(source))`, which does not process them, and gives the reason `Quarto constructs in the source are not processed by this Quarto`. |
+| `string_to_blocks(source)` | `pandoc.Blocks`, reason | Parses Markdown into blocks. Quarto 1 uses `quarto.utils.string_to_blocks`, which also processes Quarto constructs such as shortcodes and callouts. Quarto 2 uses `pandoc.read(source, 'markdown')`, and gives the reason `Quarto constructs in the source are not processed by this Quarto`. Quarto 2 processes the constructs when a filter returns the blocks, but not when a shortcode returns them. |
 | `decorated_code_block(block, filename)` | block | Gives a code block a file name. Quarto 1 returns `quarto.DecoratedCodeBlock({ filename = filename, code_block = block })`. Quarto 2 returns `block` with `attributes.filename` set to `filename`. |
 | `bundle_resources(dep, files)` | table, place | Adds the files to `dep.resources` in Quarto 2, and returns `dep` and `'dependency'`. Quarto 2 copies each file beside the scripts of the dependency. Quarto 1 does not change `dep`, and returns `dep` and `'document'`. |
 | `add_format_resource(file)` | nothing | Calls `quarto.doc.add_format_resource(file)` in Quarto 1, which copies the file beside the document. In Quarto 2, the file is used only in a build with LaTeX. For HTML, Quarto 2 gives the warning Q-16-17 and does not copy the file. |
 | `add_html_dependency(dep)` | nothing | Calls `quarto.doc.add_html_dependency(dep)`. Quarto 2 drops the `head` of a dependency, so in Quarto 2 the `head` is removed and sent through `quarto.doc.include_text('in-header', head)`. |
 | `brand()` | table or `nil`, reason | Returns `quarto.brand` in Quarto 1. Returns `nil` and the reason `this Quarto exposes no brand to Lua` in Quarto 2. |
-| `document_has_brand(meta)` | `boolean` | Returns `true` when the `brand` metadata is set, or when the project directory (`quarto.project.directory`) has a `_brand.yml` or `_brand.yaml` file or a `_brand/` directory. Returns `false` when the metadata sets `brand: false` in Quarto 1. Quarto 2 stops the render for `brand: false`. Otherwise, gives the same value on both engines. |
-| `pdf_engine()` | `string` or `nil`, reason | Returns `quarto.doc.pdf_engine()` in Quarto 1. Returns `nil` and the reason `this Quarto has no quarto.doc.pdf_engine` in Quarto 2. |
-| `use_latex_package(name, options)` | `boolean`, reason | Calls `quarto.doc.use_latex_package(name, options)` and returns `true` in Quarto 1. Returns `false` and the reason `this Quarto has no quarto.doc.use_latex_package` in Quarto 2. |
+| `document_has_brand(meta)` | `boolean` | Returns `true` when the `brand` metadata is set. In Quarto 1, it also returns `true` when the project directory (`quarto.project.directory`) has a `_brand.yml` or `_brand.yaml` file or a `_brand/` directory. Quarto 2 ignores a brand file that no `brand` key names. Returns `false` when the metadata sets `brand: false` in Quarto 1. Quarto 2 stops the render for `brand: false`. |
+| `pdf_engine(meta)` | `string` or `nil`, reason | Returns `quarto.doc.pdf_engine()`. When the document sets no engine, Quarto 2 gives `pdflatex` but builds the PDF with LuaLaTeX. The function then returns `lualatex` if you pass the document metadata `meta`. Returns `nil` and the reason `this Quarto has no quarto.doc.pdf_engine` when the function is missing. |
+| `use_latex_package(name, options)` | `boolean`, reason | Adds a LaTeX package, and returns `true` and no reason. Quarto 1 uses `quarto.doc.use_latex_package(name, options)`. Quarto 2 adds the `\usepackage` line through `quarto.doc.include_text`. Each package is added once, with the options of the first call. An output that is not LaTeX does not change. |
 | `version_list(version)` | list of integers | Returns the parts of a `Version`, such as `quarto.version`, read by index. `pairs` cannot walk a `Version` in Quarto 2. |
 | `writes_source_code_classes()` | `boolean` | Returns `true` when the HTML writer gives a code block the `sourceCode` classes, as the pandoc of Quarto 1 does. Quarto 2 writes `<pre class="python">`, so the result is `false`. The writer is tested once, and the result is kept. |
 
 : Functions of `engine.lua` for APIs that Quarto 2 does not have. {.striped .hover tbl-colwidths="[30,15,55]"}
 
-Each function tests whether the Quarto 1 API exists, except two.
-`bundle_resources` and `add_html_dependency` use the major version of `quarto.version`, as the `project_*` functions do.
+Each function tests whether the Quarto 1 API exists, except four.
+`bundle_resources`, `add_html_dependency`, `document_has_brand` and `pdf_engine` use the major version of `quarto.version`, as the `project_*` functions do.
+Without `quarto.version`, `document_has_brand` and `pdf_engine` give the Quarto 1 result.
 Quarto 2 gives no sign that it dropped a `head`, so a test of the API cannot tell.
 
 A bundled file needs two calls, one for each engine:

@@ -165,6 +165,20 @@ local function is_quarto1()
 end
 EOF
 
+expect_run "a call of is_quarto2 needs a block" 1 stderr "engine.lua:3: \`is_quarto2(\`" engine.lua <<'EOF'
+--- Engine status: none.
+function M.a()
+  return is_quarto2()
+end
+EOF
+
+expect_run "none is valid on the definition of is_quarto2" 0 stdout $'none\tengine.lua:is_quarto2\t-' engine.lua <<'EOF'
+--- Engine status: none.
+local function is_quarto2()
+  return not is_quarto1()
+end
+EOF
+
 expect_run "a block with no code after it is refused" 1 stderr 'git.lua:3: no code' git.lua <<'EOF'
 function M.a()
 end

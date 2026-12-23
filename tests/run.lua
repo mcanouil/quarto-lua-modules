@@ -189,8 +189,7 @@ io.stdout:write('# loading from an extension\n')
 
 --- The modules as an extension vendors them, in a directory whose path has a
 --- space. A shortcode loads every module that has siblings and prints what
---- each one returned. quarto-cli has the `debug` library and q2 does not, so
---- each renders the project with its own way to find the siblings.
+--- each one returned. Each engine on the PATH renders the project.
 do
   -- Read from disk, so a module that starts to load a sibling is probed too.
   local with_siblings = {}
@@ -1097,14 +1096,14 @@ do
     check(blocks == stub_blocks and reason == nil and parsed == '*a*',
       '`engine.string_to_blocks` uses quarto.utils.string_to_blocks when it exists',
       string.format('got %s, %s', tostring(blocks), tostring(reason)))
-    _G.quarto = { markdown = function()
-      return { pandoc.Para({ pandoc.Emph({ pandoc.Str('a') }) }) }
-    end }
+    _G.quarto = {}
     blocks, reason = engine.string_to_blocks('*a*')
-    check(pandoc.utils.type(blocks) == 'Blocks' and blocks[1].content[1].t == 'Emph',
-      '`engine.string_to_blocks` wraps the result of quarto.markdown in pandoc.Blocks', tostring(blocks))
+    check(pandoc.utils.type(blocks) == 'Blocks' and #blocks == 1 and blocks[1].t == 'Para'
+      and blocks[1].content[1].t == 'Emph',
+      '`engine.string_to_blocks` reads the source with pandoc without quarto.utils.string_to_blocks',
+      tostring(blocks))
     equal(reason, 'Quarto constructs in the source are not processed by this Quarto',
-      '`engine.string_to_blocks` gives the reason when it uses quarto.markdown')
+      '`engine.string_to_blocks` gives the reason without quarto.utils.string_to_blocks')
 
     -- decorated_code_block
     _G.quarto = {}
@@ -1188,6 +1187,15 @@ do
         engine.document_has_brand, pandoc.Meta({}))
       returns('`engine.document_has_brand` is false when the metadata sets brand to false', false,
         engine.document_has_brand, pandoc.Meta({ brand = false }))
+      write(tmp .. '/_brand.yml', '')
+      _G.quarto = { version = Version('1.12.4'), project = { directory = tmp } }
+      returns('`engine.document_has_brand` is true with a project _brand.yml on Quarto 1', true,
+        engine.document_has_brand, pandoc.Meta({}))
+      _G.quarto = { version = Version('2.0.56'), project = { directory = tmp } }
+      returns('`engine.document_has_brand` is false on Quarto 2 with a _brand.yml that no key names', false,
+        engine.document_has_brand, pandoc.Meta({}))
+      returns('`engine.document_has_brand` is true on Quarto 2 when the metadata sets brand', true,
+        engine.document_has_brand, pandoc.Meta({ brand = '_brand.yml' }))
     end)
     _G.quarto = {}
     returns('`engine.document_has_brand` is false without a project directory', false,
@@ -1198,19 +1206,53 @@ do
     local pdf, pdf_reason = engine.pdf_engine()
     check(pdf == nil and pdf_reason == 'this Quarto has no quarto.doc.pdf_engine',
       '`engine.pdf_engine` gives nil and the reason without quarto.doc.pdf_engine', tostring(pdf_reason))
-    local used, latex_reason = engine.use_latex_package('xcolor')
-    check(used == false and latex_reason == 'this Quarto has no quarto.doc.use_latex_package',
-      '`engine.use_latex_package` gives false and the reason without quarto.doc.use_latex_package',
-      tostring(latex_reason))
+    local unset, set = pandoc.Meta({}), pandoc.Meta({ ['pdf-engine'] = pandoc.Inlines('pdflatex') })
+    --- Call `engine.pdf_engine` with a `quarto` that gives `value`.
+    local function pdf_engine_with(version, value, meta)
+      _G.quarto = { version = version and Version(version), doc = { pdf_engine = function() return value end } }
+      local name, why = engine.pdf_engine(meta)
+      return string.format('%s/%s', name, why)
+    end
+    equal(pdf_engine_with('2.0.56', 'pdflatex', unset), 'lualatex/nil',
+      '`engine.pdf_engine` gives the default engine of Quarto 2 when the document sets none')
+    equal(pdf_engine_with('2.0.56', 'pdflatex', set), 'pdflatex/nil',
+      '`engine.pdf_engine` keeps pdflatex on Quarto 2 when the document sets it')
+    equal(pdf_engine_with('2.0.56', 'xelatex', pandoc.Meta({ ['pdf-engine'] = 'xelatex' })), 'xelatex/nil',
+      '`engine.pdf_engine` keeps another engine on Quarto 2')
+    equal(pdf_engine_with('2.0.56', 'pdflatex', nil), 'pdflatex/nil',
+      '`engine.pdf_engine` gives the value of Quarto 2 as it is without metadata')
+    equal(pdf_engine_with('1.12.4', 'pdflatex', unset), 'pdflatex/nil',
+      '`engine.pdf_engine` gives the value of Quarto 1 as it is')
+    equal(pdf_engine_with('99.9.9', 'pdflatex', unset), 'pdflatex/nil',
+      '`engine.pdf_engine` gives the value of a Quarto 1 development build as it is')
+    equal(pdf_engine_with(nil, 'pdflatex', unset), 'pdflatex/nil',
+      '`engine.pdf_engine` gives the value as it is without a version')
+
     local package_call = {}
     _G.quarto = { doc = {
-      pdf_engine = function() return 'lualatex' end,
       use_latex_package = function(name, options) package_call = { name, options } end,
     } }
-    returns('`engine.pdf_engine` gives quarto.doc.pdf_engine() when it exists', 'lualatex', engine.pdf_engine)
-    used, latex_reason = engine.use_latex_package('xcolor', 'dvipsnames')
+    local used, latex_reason = engine.use_latex_package('xcolor', 'dvipsnames')
     check(used == true and latex_reason == nil and package_call[1] == 'xcolor' and package_call[2] == 'dvipsnames',
       '`engine.use_latex_package` calls quarto.doc.use_latex_package when it exists')
+
+    local lines = {}
+    _G.quarto = { doc = { include_text = function(where, text) lines[#lines + 1] = where .. '=' .. text end } }
+    local previous_format = FORMAT
+    FORMAT = 'pdf'
+    used, latex_reason = engine.use_latex_package('ulem', 'normalem')
+    check(used == true and latex_reason == nil and lines[1] == 'in-header=\\usepackage[normalem]{ulem}',
+      '`engine.use_latex_package` adds the package with its options to the header', table.concat(lines, ' '))
+    engine.use_latex_package('ulem', 'normalem')
+    engine.use_latex_package('ulem')
+    equal(#lines, 1, '`engine.use_latex_package` adds a package once, with the options of the first call')
+    engine.use_latex_package('soul')
+    equal(lines[2], 'in-header=\\usepackage{soul}', '`engine.use_latex_package` adds a package without options')
+    FORMAT = 'html'
+    used, latex_reason = engine.use_latex_package('tikz')
+    check(used == true and latex_reason == nil and #lines == 2,
+      '`engine.use_latex_package` adds nothing to a page that is not LaTeX', table.concat(lines, ' '))
+    FORMAT = previous_format
 
     -- writes_source_code_classes
     returns('`engine.writes_source_code_classes` is true for the pandoc of Quarto 1', true,
@@ -1356,7 +1398,7 @@ do
     '  engine.add_html_dependency(dep)',
     "  engine.add_format_resource('chime.mp3')",
     '  local brand, brand_reason = engine.brand()',
-    '  local pdf, pdf_reason = engine.pdf_engine()',
+    '  local pdf, pdf_reason = engine.pdf_engine(doc.meta)',
     "  local used, latex_reason = engine.use_latex_package('xcolor')",
     '  local first = blocks[1]',
     '  local values = {',
@@ -1412,9 +1454,8 @@ do
       },
       q2 = {
         blocks = 'Para/Emph', ['blocks-reason'] = blocks_reason, place = 'dependency', brand = 'nil',
-        ['brand-reason'] = 'this Quarto exposes no brand to Lua', ['has-brand'] = 'true',
-        ['pdf-reason'] = 'this Quarto has no quarto.doc.pdf_engine',
-        latex = 'false/this Quarto has no quarto.doc.use_latex_package', version = '2', classes = 'false',
+        ['brand-reason'] = 'this Quarto exposes no brand to Lua', ['has-brand'] = 'false',
+        ['pdf-reason'] = 'nil', latex = 'true/nil', version = '2', classes = 'false',
       },
     }
 
@@ -1446,6 +1487,8 @@ do
         local head = page:match('<head>(.-)</head>') or ''
         check(head:find('id="routes-head"', 1, true) ~= nil,
           engine_name .. ' puts the dependency head inside <head>', tail)
+        check(page ~= '' and page:find('usepackage', 1, true) == nil,
+          engine_name .. ' puts no LaTeX package in an HTML page', tail)
         check(page:find('routes.js', 1, true) ~= nil, engine_name .. ' links the dependency script', tail)
         check(page:find('routes-file.py', 1, true) ~= nil,
           engine_name .. ' shows the file name of the decorated code block', tail)
@@ -3313,8 +3356,16 @@ do
           engine_name .. ' warns that extensions.<name> is ignored and names the optionsKey',
           log:sub(-400))
         -- The fixture builds one checker for its filter and one for its
-        -- shortcode, and each reads the options once.
-        local _, count = log:gsub('"extensions%.extension%-switch" are ignored', '')
+        -- shortcode, and each reads the options once. A q2 warning shows the
+        -- message again in its source snippet, so only the first line of each
+        -- warning counts: `(W) ` in Quarto 1, `Warning` in q2.
+        local count = 0
+        for line in log:gmatch('[^\n]+') do
+          if (line:find('(W)', 1, true) or line:find('^Warning'))
+            and line:find('"extensions.extension-switch" are ignored', 1, true) then
+            count = count + 1
+          end
+        end
         equal(count, 2, engine_name .. ' warns once per checker about extensions.<name>')
 
         -- A bare key is YAML null. The engine must deliver it in a form the
