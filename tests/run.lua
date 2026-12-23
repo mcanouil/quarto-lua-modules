@@ -3179,6 +3179,21 @@ do
       'strict: the next check that finds an error ends the render again')
   end
 
+  -- `os.exit` raises an error in Quarto 2, which then shows only that error.
+  do
+    install_stubs()
+    local checker = strict_checker('1', {
+      schema = { options = {}, shortcodes = {}, attributes = { _any = {} } },
+      element = { errors = { 'first.', 'second.' } },
+    })
+    local counting_exit = os.exit
+    os.exit = function() error('os.exit(1)') end
+    local ok, err = pcall(checker.element, checker, element_of('Div', {}, '', {}))
+    os.exit = counting_exit
+    check(not ok and err == '[demo] first.\n[demo] second.',
+      'strict: every finding is raised when `os.exit` raises an error', tostring(err))
+  end
+
   do
     install_stubs()
     local codes = exit_codes(function()

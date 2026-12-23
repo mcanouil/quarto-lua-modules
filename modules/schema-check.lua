@@ -233,7 +233,7 @@ end
 --- @field formats table<string, table> What each format checked so far resolved to
 --- @field unavailable table<string, boolean> Validator functions already reported missing
 --- @field strict boolean Whether strict mode is on
---- @field failed boolean Whether the current check reported a strict finding
+--- @field failures string[] The strict findings that the current check reported
 --- @field has_attributes boolean Whether the schema has an `attributes` section
 local Checker = {}
 Checker.__index = Checker
@@ -244,7 +244,7 @@ Checker.__index = Checker
 --- rather than raised, because a fault here must not remove a document.
 ---
 --- In strict mode, a strict kind, or a kind with no entry, is logged as an
---- error and marks the check as failed. `_settle` ends the render once the
+--- error and kept in `failures`. `_settle` ends the render once the
 --- check has reported everything it found.
 --- @param kind string A key of `KINDS`
 --- @param message string The message to report
@@ -253,14 +253,16 @@ function Checker:_report(kind, message)
   --- @type table|nil
   local entry = KINDS[kind]
   if entry == nil then
-    log.log_error(self.extension, string.format(
-      'schema-check has no severity for "%s": %s', tostring(kind), message))
-    self.failed = self.failed or self.strict
+    message = string.format('schema-check has no severity for "%s": %s', tostring(kind), message)
+    log.log_error(self.extension, message)
+    if self.strict then
+      self.failures[#self.failures + 1] = message
+    end
     return
   end
   if self.strict and entry.strict then
     log.log_error(self.extension, message)
-    self.failed = true
+    self.failures[#self.failures + 1] = message
     return
   end
   REPORTERS[entry.level](self.extension, message)
@@ -269,6 +271,10 @@ end
 --- End the render with exit status 1 if the check that just ran reported a
 --- strict finding, and otherwise hand back what the check returns. Each public
 --- check returns through here, so it logs every finding before the one exit.
+--- In Quarto 1, `os.exit` ends the process, so nothing after it runs. In
+--- Quarto 2, `os.exit` raises an error that names no finding, and in a filter
+--- the messages logged before it are lost. The findings are then raised as the
+--- error.
 --- Engine status: undecided (Quarto 1).
 --- Reason: Quarto 1 logs an error raised in a filter and still renders the document, so the check calls `os.exit`.
 --- Upstream: not filed
@@ -276,9 +282,16 @@ end
 --- @param ... any What the check returns
 --- @return any ...
 function Checker:_settle(...)
-  if self.failed then
-    self.failed = false
-    os.exit(1)
+  local failures = self.failures
+  if #failures > 0 then
+    self.failures = {}
+    -- Engine status: undecided (q2).
+    -- Reason: q2 drops the log messages of a filter that calls `os.exit`.
+    -- Upstream: not filed
+    -- Remove when: q2 shows the messages logged before `os.exit`.
+    if not pcall(os.exit, 1) then
+      error('[' .. self.extension .. '] ' .. table.concat(failures, '\n[' .. self.extension .. '] '), 0)
+    end
   end
   return ...
 end
@@ -766,7 +779,7 @@ function M.new(validator, extension_name, schema_path)
     formats = {},
     unavailable = {},
     strict = os.getenv('QUARTO_SCHEMA_STRICT') == '1',
-    failed = false,
+    failures = {},
     has_attributes = false,
   }, Checker)
 
