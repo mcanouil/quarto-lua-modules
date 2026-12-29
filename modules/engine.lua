@@ -578,7 +578,7 @@ end
 --- Get the brand API of Quarto 1.
 --- Engine status: undecided (q2).
 --- Reason: q2 has no `quarto.brand` in a filter before `quarto`, nor in HTML. An early plan of its Lua API lists the table for later.
---- Upstream: not filed
+--- Upstream: https://github.com/quarto-dev/q2/issues/1737
 --- Remove when: q2 gives `quarto.brand` to every filter.
 --- @return table|nil brand `quarto.brand`, or nil when this Quarto has none
 --- @return string|nil reason 'this Quarto exposes no brand to Lua' when there is no brand API
