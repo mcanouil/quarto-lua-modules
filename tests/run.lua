@@ -93,6 +93,20 @@ local function quote(text)
   return "'" .. text:gsub("'", "'\\''") .. "'"
 end
 
+--- Tell whether the q2 on the PATH is a release or later, from `q2 --version`.
+--- A nightly comes before the release that it names: `2.0.56-nightly.20261229`
+--- comes before `2.0.56`, and not before `2.0.56-nightly`.
+local function q2_since(release)
+  local function sortable(text)
+    local number, suffix = text:match('(%d+%.%d+%.%d+)(%S*)')
+    return pandoc.types.Version(number .. (suffix == '' and '.1' or '.0'))
+  end
+  local handle = assert(io.popen('q2 --version'))
+  local version = handle:read('a')
+  handle:close()
+  return sortable(version) >= sortable(release)
+end
+
 --- Every function a module exports, so a new one cannot be added untested
 --- without this list disagreeing with the module.
 local EXPECTED = {
@@ -1601,8 +1615,8 @@ do
         classes = 'true',
       },
       q2 = {
-        blocks = 'Para/Emph', ['blocks-reason'] = blocks_reason, place = 'dependency', brand = 'nil',
-        ['brand-reason'] = 'this Quarto exposes no brand to Lua', ['has-brand'] = 'false',
+        blocks = 'Para/Emph', ['blocks-reason'] = blocks_reason, place = 'dependency', brand = 'table',
+        ['brand-reason'] = 'nil', ['has-brand'] = 'false',
         ['pdf-reason'] = 'nil', latex = 'true/nil', version = '2', classes = 'false',
       },
     }
@@ -1615,6 +1629,13 @@ do
 
     for _, engine_name in ipairs({ 'quarto', 'q2' }) do
       if os.execute(engine_name .. ' --version > /dev/null 2>&1') then
+        if engine_name == 'q2' and not q2_since('2.0.56-nightly') then
+          expected.q2['pdf-reason'] = 'this Quarto has no quarto.doc.pdf_engine'
+        end
+        if engine_name == 'q2' and not q2_since('2.0.56') then
+          expected.q2.brand = 'nil'
+          expected.q2['brand-reason'] = 'this Quarto exposes no brand to Lua'
+        end
         for _, output in ipairs({ 'doc.html', 'no-brand.html', 'chime.mp3' }) do
           os.remove(tmp .. '/' .. output)
         end
@@ -4375,9 +4396,16 @@ do
       for _, name in ipairs(pages) do
         local path = project .. '/_out/' .. name .. '.html'
         local page = read(path)
-        check(page:find('<iconify%-icon[^>]*icon="fluent%-emoji:exploding%-head"') ~= nil
-          and page:find('window.IconifyPreload=', 1, true) ~= nil,
-          engine .. ' renders the icon and runs the iconify filter on ' .. name, output:sub(-600))
+        check(page:find('window.IconifyPreload=', 1, true) ~= nil,
+          engine .. ' runs the iconify filter on ' .. name, output:sub(-600))
+        local has_icon = page:find('<iconify%-icon[^>]*icon="fluent%-emoji:exploding%-head"') ~= nil
+        if engine == 'quarto' or q2_since('2.0.56-nightly') then
+          check(has_icon, engine .. ' renders the icon on ' .. name, output:sub(-600))
+        else
+          -- The format names the extension in `shortcodes`, and this q2 reads only paths there.
+          check(not has_icon and output:find('Shortcode `iconify` is not recognized', 1, true) ~= nil,
+            engine .. ' does not know the iconify shortcode on ' .. name, output:sub(-600))
+        end
         local href = page:match('href="([^"?]*code%-window[^"?]*/style%.css)')
         check(href ~= nil and read(pandoc.path.directory(path) .. '/' .. href) ~= ''
           and page:find('cw-style-', 1, true) ~= nil,
