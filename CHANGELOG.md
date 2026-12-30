@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- feat: `git.parse_remote_url` reads the repository path from a remote address.
+- fix: `git.get_repository` no longer returns the remote address, with any password or token in it, when it cannot read the name. It now reads names with a dot and keeps every GitLab subgroup, and uses the same parser on every system.
+
 ## 2.22.0 (2026-12-23)
 
 - feat: `embedded.load` now loads bundled filters on Quarto 2. The new option `quarto2 = false` skips a filter that does not run there yet, with a warning.

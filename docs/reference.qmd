@@ -249,7 +249,8 @@ It needs `engine.lua` (and so `metadata.lua`, `string.lua` and `logging.lua`).
 
 | Function | Returns | What it does |
 | --- | --- | --- |
-| `get_repository()` | `string` or `nil` | Returns `owner/repo`, read from the `origin` remote of the repository that holds the document, or `nil` when there is none. |
+| `parse_remote_url(url)` | `string` or `nil` | Returns the repository path of a remote address, such as `owner/repo` or `group/sub/project`, or `nil` for a local path or other text. |
+| `get_repository()` | `string` or `nil` | Returns the repository path of the `origin` remote of the repository that holds the document, read with `parse_remote_url`, or `nil` when there is none. |
 
 : Functions of `git.lua`. {.striped .hover tbl-colwidths="[30,15,55]"}
 
