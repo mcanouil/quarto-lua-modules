@@ -483,10 +483,11 @@ It has no dependencies.
 | `strip_surrounding(text)` | prefix, inner, suffix | Removes one balanced pair of brackets or quotes, or trailing punctuation, from the ends of the text. |
 | `strip_edges(text)` | prefix, inner, suffix | Removes any run of opening brackets from the start, and any run of closing brackets or punctuation from the end. |
 | `find_bracketed_content(text, start_pos)` | prefix, content, suffix, position | Finds the first balanced bracket pair after `start_pos`, and splits the text around it. |
-| `escape_latex(text)` | `string` | Escapes the characters that LaTeX treats as special. |
-| `escape_typst(text)` | `string` | Escapes the characters that Typst treats as special. |
+| `escape_latex(text)` | `string` | Escapes text for LaTeX, so that it prints as it is. It also keeps `--`, `,,` and `<<` as two characters. |
+| `escape_typst(text)` | `string` | Escapes text for Typst markup, so that it prints as it is, with straight quotes and no link for an address. |
 | `escape_typst_string(text)` | `string` | Escapes text for a Typst string literal, inside double quotes. |
-| `escape_js_string(text)` | `string` | Escapes text for a JavaScript string literal. It also escapes `</`, so the text cannot close an inline script. |
+| `escape_js_string(text)` | `string` | Escapes text for a JavaScript string literal. The text cannot end the literal or the inline script around it. |
+| `json_for_script(value)` | `string` | Encodes a Lua value as JSON that is safe inside a `<script>` element. |
 | `escape_lua_pattern(text)` | `string` | Escapes text for use in `string.gsub`. |
 | `escape_html(text)` | `string` | Escapes `&`, `<`, `>`, `"`, and `'`. |
 | `escape_attribute(value)` | `string` | Escapes the characters that would end an HTML attribute value. |
@@ -494,3 +495,20 @@ It has no dependencies.
 | `ascii_id(text)` | `string` | Makes an HTML identifier from text, by lowercasing it and replacing the spaces. |
 
 : Functions of `string.lua`. {.striped .hover tbl-colwidths="[34,20,46]"}
+
+`escape_latex` does not change a straight double quote.
+XeLaTeX and LuaLaTeX print it as a curly quote in a font that is not monospaced.
+
+Use `json_for_script` to give data to the JavaScript of a page:
+
+```lua
+local json = str.json_for_script({ label = 'Close' })
+quarto.doc.include_text('in-header',
+  '<script type="application/json" id="my-options">' .. json .. '</script>')
+```
+
+- `JSON.parse` gives the text back as it was.
+- A string gives a JSON string with its quotes, which is also a JavaScript string literal.
+- An empty table is `[]` on Quarto 1 and `{}` on Quarto 2, so the JavaScript must accept both.
+- Quarto 1 keeps 14 digits of a number.
+- A Pandoc element gives a different result on each engine, so give its text with `stringify`.

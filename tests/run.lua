@@ -134,7 +134,7 @@ local EXPECTED = {
   ['schema-check'] = { 'new', 'guard', 'shortcode' },
   string = { 'stringify', 'is_empty', 'escape_pattern', 'split', 'trim', 'to_string', 'strip_surrounding',
     'strip_edges', 'find_bracketed_content', 'escape_latex', 'escape_typst',
-    'escape_typst_string', 'escape_js_string', 'escape_lua_pattern', 'escape_html',
+    'escape_typst_string', 'escape_js_string', 'json_for_script', 'escape_lua_pattern', 'escape_html',
     'escape_attribute', 'escape_text', 'ascii_id' },
 }
 
@@ -234,6 +234,11 @@ do
     lines[#lines + 1] = "local ok, header = pcall(html.raw_header, 2, 'T', 'a&b')"
     lines[#lines + 1] = "loaded[#loaded + 1] = 'escaped=' .. tostring(ok and header:find('a&amp;b', 1, true) ~= nil)"
     expected[#expected + 1] = 'escaped=true'
+    -- The JSON encoder differs between the engines, and only a render has it.
+    lines[#lines + 1] = "local str = require(quarto.utils.resolve_path('_vendor/quarto-lua-modules/string.lua'):gsub('%.lua$', ''))"
+    lines[#lines + 1] = "local ok_json, json = pcall(str.json_for_script, { b = '</script><!--&\\u{2028}', a = { 1, 2.5 }, c = 'x\\\\<' })"
+    lines[#lines + 1] = "loaded[#loaded + 1] = 'json=' .. tostring(ok_json and json == '{\"a\":[1,2.5],\"b\":\"\\\\u003c/script\\\\u003e\\\\u003c!--\\\\u0026\\\\u2028\",\"c\":\"x\\\\\\\\\\\\u003c\"}')"
+    expected[#expected + 1] = 'json=true'
     expected = table.concat(expected, ',')
     lines[#lines + 1] = "return { probe = function()"
     lines[#lines + 1] = "  html.ensure_html_dependency({ name = 'probe', scripts = { 'probe.js' } })"
@@ -330,6 +335,150 @@ do
   equal(str.escape_lua_pattern('a.b'), 'a%.b', 'escape_lua_pattern escapes a magic character')
   check(str.ascii_id('Héllo World'):match('^[%w%-_]+$') ~= nil,
     'ascii_id yields an identifier with no accents or spaces')
+end
+
+io.stdout:write('# string: text escapers\n')
+
+--- Each row of a table is an input and the expected result.
+do
+  local str = modules['string']
+
+  local typst = {
+    { 'plain text, 3 é', 'plain text, 3 é' },
+    { '#set', '\\#set' },
+    -- A backslash before a `#` must not cancel its escape.
+    { '\\#set', '\\\\\\#set' },
+    { '\\', '\\\\' },
+    { '\\u{41}', '\\\\u{41}' },
+    { '*a* _b_', '\\*a\\* \\_b\\_' },
+    { '`a`', '\\`a\\`' },
+    { '$x$', '\\$x\\$' },
+    { '[a]', '\\[a\\]' },
+    { '<label> @ref', '\\<label> \\@ref' },
+    { 'a~b', 'a\\~b' },
+    { '"a" \'b\'', '\\"a\\" \\\'b\\\'' },
+    { '--flag -5', '\\-\\-flag \\-5' },
+    { '...', '\\.\\.\\.' },
+    { '= a', '\\= a' },
+    { '+ a', '\\+ a' },
+    { '1. a', '1\\. a' },
+    { '/ a: b', '\\/ a\\: b' },
+    { '// a', '\\/\\/ a' },
+    { '/* a */', '\\/\\* a \\*\\/' },
+    { 'https://a.b', 'https\\:\\/\\/a\\.b' },
+    -- After `#text(...)[...]`, Typst reads these as part of the code.
+    { '(a);', '\\(a)\\;' },
+    { 'a  b\nc', 'a  b\nc' },
+  }
+  for _, row in ipairs(typst) do
+    returns('escape_typst: ' .. row[1]:gsub('\n', '\\n'), row[2], str.escape_typst, row[1])
+  end
+
+  local latex = {
+    { 'plain text, 3 é', 'plain text, 3 é' },
+    -- The braces of a replacement must not be escaped again.
+    { 'C:\\tmp', 'C:\\textbackslash{}tmp' },
+    { '\\{a}', '\\textbackslash{}\\{a\\}' },
+    { '~^', '\\textasciitilde{}\\textasciicircum{}' },
+    { '50% & #1 $x_y', '50\\% \\& \\#1 \\$x\\_y' },
+    { '<a|b>', '\\textless{}a\\textbar{}b\\textgreater{}' },
+    { '`a\'', '\\textasciigrave{}a\\textquotesingle{}' },
+    { '"a"', '"a"' },
+    { '[a]', '{[}a{]}' },
+    { 'well-known, a', 'well-known, a' },
+    { '--a ---b', '-\\/-a -\\/-\\/-b' },
+    { 'x,,1', 'x,\\/,1' },
+    { '<<a>>', '\\textless{}\\/\\textless{}a\\textgreater{}\\/\\textgreater{}' },
+    { '<>', '\\textless{}\\textgreater{}' },
+  }
+  for _, row in ipairs(latex) do
+    returns('escape_latex: ' .. row[1], row[2], str.escape_latex, row[1])
+  end
+
+  local js = {
+    { 'a "b" \'c\'', 'a \\"b\\" \\\'c\\\'' },
+    { 'a\\b\n\r\t\f', 'a\\\\b\\n\\r\\t\\f' },
+    { '</script>', '\\u003c/script\\u003e' },
+    { '<!--<script>', '\\u003c!--\\u003cscript\\u003e' },
+    { 'a?b=1&c=2', 'a?b=1\\u0026c=2' },
+    { '\u{2028}\u{2029}\u{2026}', '\\u2028\\u2029\u{2026}' },
+    { '\\<', '\\\\\\u003c' },
+    { 5, '5' },
+    { nil, '' },
+  }
+  for index, row in ipairs(js) do
+    returns('escape_js_string: row ' .. index, row[2], str.escape_js_string, row[1])
+  end
+
+  returns('escape_text escapes for typst', '\\#a', str.escape_text, '#a', 'typst')
+  returns('escape_text escapes for latex', '\\#a', str.escape_text, '#a', 'latex')
+  returns('escape_text escapes for lua', 'a%.b', str.escape_text, 'a.b', 'lua')
+
+  -- This runner has no `quarto`, so the function takes `pandoc.json` here. The
+  -- renders above call it with the encoder of each engine.
+  local json = {
+    { 'plain', '"plain"' },
+    { { b = 1, a = 'x', c = true }, '{"a":"x","b":1,"c":true}' },
+    { { 1, 2.5, false }, '[1,2.5,false]' },
+    { { ['<k>'] = '</script><!--' }, '{"\\u003ck\\u003e":"\\u003c/script\\u003e\\u003c!--"}' },
+    { 'a & b', '"a \\u0026 b"' },
+    { '\u{2028}\u{2029}\u{2026}', '"\\u2028\\u2029\u{2026}"' },
+    -- A backslash before a replaced character stays a backslash.
+    { 'a\\<b', '"a\\\\\\u003cb"' },
+    { 'a\\u003cb', '"a\\\\u003cb"' },
+    { 'a"b', '"a\\"b"' },
+    { nil, 'null' },
+  }
+  for index, row in ipairs(json) do
+    returns('json_for_script: row ' .. index, row[2], str.json_for_script, row[1])
+    local ok, encoded = pcall(str.json_for_script, row[1])
+    check(ok and not encoded:find('[<>&]') and not encoded:find('\u{2028}', 1, true),
+      'json_for_script: row ' .. index .. ' holds no character that HTML reads', encoded)
+    if type(row[1]) == 'string' then
+      equal(ok and pandoc.json.decode(encoded, false), row[1],
+        'json_for_script: row ' .. index .. ' decodes to the same text')
+    end
+  end
+
+  -- In a filter, the encoder of Quarto decides, so the data of an extension
+  -- stays the same when it takes the function.
+  local previous = _G.quarto
+  _G.quarto = { json = { encode = function() return '["<"]' end } }
+  returns('json_for_script takes the encoder of Quarto in a filter', '["\\u003c"]', str.json_for_script, {})
+  _G.quarto = { json = { encode = function() return nil end } }
+  local ok, err = pcall(str.json_for_script, print)
+  check(not ok and tostring(err):find('json_for_script', 1, true) ~= nil and tostring(err):find('function', 1, true) ~= nil,
+    'json_for_script names the type that the encoder refuses', err)
+  _G.quarto = previous
+end
+
+--- Typst itself reads the escaped text, at the start of a line and after a
+--- code expression, and must give the input back.
+do
+  local str = modules['string']
+  local lines = {
+    '#let plain(it) = {',
+    '  if it.has("text") { it.text }',
+    '  else if it.has("children") { it.children.map(plain).join() }',
+    '  else if it == [ ] { " " }',
+    '  else { repr(it.func()) }',
+    '}',
+  }
+  for _, text in ipairs({
+    '\\#set', '\\u{41}', '*a* _b_ `c` $d$', '[a] <b> @c', 'a~b "c" \'d\'', '--a ---b -5 a-?b ...',
+    '= a', '- a', '+ a', '1. a', '/ a: b', '// a', '/* a */', 'https://a.b/c', '(a)', '[a]', '.a', ';a',
+  }) do
+    for before, shown in pairs({ [''] = '', ['#"x"'] = 'x' }) do
+      lines[#lines + 1] = string.format('#assert.eq(plain(eval("%s", mode: "markup")), "%s")',
+        str.escape_typst_string(before .. str.escape_typst(text)),
+        str.escape_typst_string(shown .. text))
+    end
+  end
+  pandoc.system.with_temporary_directory('typst', function(tmp)
+    write(tmp .. '/text.typ', table.concat(lines, '\n') .. '\n')
+    local ok = os.execute('cd ' .. quote(tmp) .. ' && quarto typst compile text.typ > typst.log 2>&1')
+    check(ok, 'Typst gives the text of escape_typst back as it was', read(tmp .. '/typst.log'))
+  end)
 end
 
 io.stdout:write('# lookup\n')
