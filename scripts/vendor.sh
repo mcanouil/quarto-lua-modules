@@ -1000,8 +1000,6 @@ sync_manifest() {
 
 	load_manifest "${manifest}" || return 1
 	require_sources "${manifest}" || return 1
-	# A source key names a folder this mode writes into and removes files
-	# from. Every record is checked before the first of them is fetched.
 	check_records "${manifest}" || return 1
 
 	local source version status=0
