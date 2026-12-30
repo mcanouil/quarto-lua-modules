@@ -6,6 +6,7 @@
 - feat: `string.json_for_script` writes a Lua value as JSON that is safe inside a `<script>` element. (#70)
 - fix: `git.get_repository` no longer returns the remote address, with any password or token in it, when it cannot read the name. It now reads names with a dot and keeps every GitLab subgroup, and uses the same parser on every system.
 - fix: On Quarto 2, `engine.document_dir` now returns the right folder in a filter that runs after `quarto` in Typst, Word and the other formats that Pandoc writes. When no route gives that folder, it returns `nil` and a reason, and `git.get_repository` returns `nil` too.
+- fix: `vendor.sh --sync` now checks a whole manifest, as `--set` and `--update` do, before it writes or removes any file. A source name can no longer point outside `_vendor/`, and a source with no `licence` is now refused. (#69)
 - fix: `string.escape_typst` now escapes every character that Typst reads as markup, so the text prints as it is. Before, it escaped only `#`, and a backslash in front of it cancelled that. (#70)
 - fix: `string.escape_latex` now prints a backslash without a stray `{}` after it. It also keeps `<`, `>`, `|`, straight single quotes, backticks and double hyphens as they are. (#70)
 - fix: `string.escape_js_string` now escapes every `<`, so a text with `<!--` no longer hides the rest of the page. (#70)
