@@ -26,7 +26,26 @@ permissions:
   contents: read
 
 jobs:
+  # A release is what a vendoring manifest points at, so it must not carry
+  # a module that fails to load.
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Quarto
+        uses: quarto-dev/quarto-actions/setup@8a96df13519ee81fd526f2dfca5962811136661b # v2.2.0
+
+      - name: Run the tests
+        run: |
+          quarto pandoc lua tests/run.lua
+          tests/vendor.sh
+
   release:
+    needs: test
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -38,15 +57,17 @@ jobs:
       # the bump pull request without the checks its auto-merge waits for.
       - name: Get the token
         id: token
-        uses: mcanouil/release-actions/token@v1
+        uses: mcanouil/release-actions/token@022552ff40c139b7445233eaf35ff18ce60c65b5 # v1.9.0
         with:
+          permission-contents: write
+          permission-pull-requests: write
           app-id: ${{ vars.APP_ID }}
           app-key: ${{ secrets.APP_KEY }}
 
       - name: Checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          token: ${{ steps.token.outputs.token }}
+          persist-credentials: false
 
       # CITATION.cff carries the version for the whole set. A module does not
       # repeat it: the vendoring manifest records the version an extension
@@ -54,7 +75,7 @@ jobs:
       # module whose code did not change, which breaks content addressing.
       - name: Bump the version
         id: bump
-        uses: mcanouil/release-actions/bump@v1
+        uses: mcanouil/release-actions/bump@022552ff40c139b7445233eaf35ff18ce60c65b5 # v1.9.0
         with:
           bump: ${{ inputs.version }}
           ecosystems: citation
@@ -73,7 +94,7 @@ jobs:
 
       - name: Land the bump
         id: land
-        uses: mcanouil/release-actions/land@v1
+        uses: mcanouil/release-actions/land@022552ff40c139b7445233eaf35ff18ce60c65b5 # v1.9.0
         with:
           mode: pull-request
           files: |
@@ -84,16 +105,6 @@ jobs:
           branch: ci/bump-version
           merge-timeout: ${{ inputs.merge-timeout }}
           token: ${{ steps.token.outputs.token }}
-
-      - name: Setup Quarto
-        uses: quarto-dev/quarto-actions/setup@v2
-
-      # A release is what a vendoring manifest points at, so it must not carry
-      # a module that fails to load.
-      - name: Run the tests
-        run: |
-          quarto pandoc lua tests/run.lua
-          tests/vendor.sh
 
       - name: Build the archive
         env:
@@ -106,13 +117,13 @@ jobs:
 
       - name: Compose the release body
         id: notes
-        uses: mcanouil/release-actions/notes@v1
+        uses: mcanouil/release-actions/notes@022552ff40c139b7445233eaf35ff18ce60c65b5 # v1.9.0
         with:
           notes-file: ${{ steps.bump.outputs.notes-file }}
           section-heading: ""
 
       - name: Release on GitHub
-        uses: mcanouil/release-actions/release@v1
+        uses: mcanouil/release-actions/release@022552ff40c139b7445233eaf35ff18ce60c65b5 # v1.9.0
         with:
           version: ${{ steps.bump.outputs.version }}
           body-file: ${{ steps.notes.outputs.body-file }}
@@ -135,7 +146,7 @@ jobs:
       contents: read
       pages: write
       id-token: write
-    uses: mcanouil/quarto-workflows/.github/workflows/pages.yml@v2
+    uses: mcanouil/quarto-workflows/.github/workflows/pages.yml@v2 # zizmor: ignore[unpinned-uses]
     with:
       ref: ${{ needs.release.outputs.version }}
       quarto: pre-release
