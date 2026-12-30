@@ -93,6 +93,20 @@ local function quote(text)
   return "'" .. text:gsub("'", "'\\''") .. "'"
 end
 
+--- Tell whether the q2 on the PATH is a release or later, from `q2 --version`.
+--- A nightly comes before the release that it names: `2.0.56-nightly.20261229`
+--- comes before `2.0.56`, and not before `2.0.56-nightly`.
+local function q2_since(release)
+  local function sortable(text)
+    local number, suffix = text:match('(%d+%.%d+%.%d+)(%S*)')
+    return pandoc.types.Version(number .. (suffix == '' and '.1' or '.0'))
+  end
+  local handle = assert(io.popen('q2 --version'))
+  local version = handle:read('a')
+  handle:close()
+  return sortable(version) >= sortable(release)
+end
+
 --- Every function a module exports, so a new one cannot be added untested
 --- without this list disagreeing with the module.
 local EXPECTED = {
@@ -1024,6 +1038,34 @@ do
       returns('`engine.document_dir` gives nil without either', nil, engine.document_dir)
     end)
 
+    -- Quarto 2 gives the project directory as the input file after `quarto`.
+    pandoc.system.with_temporary_directory('document-dir', function(tmp)
+      local previous_state = PANDOC_STATE
+      local plain, colon, other = tmp .. '/sub', tmp .. '/a:b', tmp .. '/preview'
+      for _, dir in ipairs({ plain, colon, other }) do
+        pandoc.system.make_directory(dir, true)
+      end
+      _G.quarto.doc = { input_file = tmp }
+      with_document_path('/stale', function()
+        for _, case in ipairs({
+          { 'the resource path holds the document directory', plain, { plain, '.' } },
+          { 'the resource path starts with another directory', plain, { other, plain, '.' } },
+          { 'Pandoc splits the document directory at a colon', colon, { tmp .. '/a', 'b', '.' } },
+          { 'the resource path names a missing directory', nil, { tmp .. '/missing', '.' } },
+          { 'the resource path does not hold the document directory', nil, { '.' } },
+          { 'Pandoc gives no resource path', nil, nil },
+        }) do
+          PANDOC_STATE = { resource_path = case[3] }
+          local dir, reason = engine.document_dir()
+          equal(dir, case[2], string.format('`engine.document_dir` gives %s when the input file is a directory and %s',
+            case[2] and 'the document directory' or 'nil', case[1]))
+          equal(reason, case[2] == nil and 'this Quarto does not name the document in a filter after quarto' or nil,
+            string.format('`engine.document_dir` gives %s reason when %s', case[2] and 'no' or 'a', case[1]))
+        end
+      end)
+      PANDOC_STATE = previous_state
+    end)
+
     -- slide_level
     local previous_writer = PANDOC_WRITER_OPTIONS
     PANDOC_WRITER_OPTIONS = { slide_level = 3 }
@@ -1348,6 +1390,10 @@ do
       _G.quarto = { doc = { input_file = plain .. '/doc.qmd' } }
       returns('`git.get_repository` gives nil for a document outside a repository',
         nil, git.get_repository)
+
+      _G.quarto = { doc = { input_file = repo } }
+      returns('`git.get_repository` gives nil when Quarto does not name the document',
+        nil, git.get_repository)
     end)
   end)
   _G.quarto = previous_quarto
@@ -1442,6 +1488,62 @@ do
   end)
 end
 
+io.stdout:write('# document directory on both engines\n')
+
+do
+  --- Render a page in a subdirectory of a project, and a single file from the
+  --- folder above it, with each engine on the PATH. One filter before `quarto`
+  --- and one after it write the document directory to a file, because a Word
+  --- document is not text.
+  pandoc.system.with_temporary_directory('document-dir', function(tmp)
+    local project, single = tmp .. '/project', tmp .. '/single'
+    local page = '---\ntitle: Page\nfilters:\n  - before.lua\n  - quarto\n  - after.lua\n---\n\nText.\n'
+    for _, dir in ipairs({ project .. '/sub', single .. '/deep' }) do
+      pandoc.system.make_directory(dir .. '/_vendor', true)
+      assert(os.execute('cp ' .. quote(here .. 'modules') .. '/*.lua ' .. quote(dir .. '/_vendor')),
+        'cannot copy the modules into ' .. dir)
+      for _, stage in ipairs({ 'before', 'after' }) do
+        write(dir .. '/' .. stage .. '.lua', table.concat({
+          "local engine = require(quarto.utils.resolve_path('_vendor/engine.lua'):gsub('%.lua$', ''))",
+          'function Pandoc()',
+          string.format('  local handle = assert(io.open(%q, "w"))', tmp .. '/' .. stage .. '.txt'),
+          '  handle:write(tostring((engine.document_dir())))',
+          '  handle:close()',
+          'end',
+        }, '\n') .. '\n')
+      end
+      write(dir .. '/doc.qmd', page)
+    end
+    write(project .. '/_quarto.yml', 'project:\n  type: default\n')
+
+    for _, engine_name in ipairs({ 'quarto', 'q2' }) do
+      for _, format in ipairs({ 'html', 'typst', 'docx' }) do
+        -- Quarto 2 needs a Pandoc and a Typst of its own for these formats.
+        local needs = engine_name .. ' --version'
+        if engine_name == 'q2' and format ~= 'html' then
+          needs = needs .. ' && pandoc --version' .. (format == 'typst' and ' && typst --version' or '')
+        end
+        if os.execute('{ ' .. needs .. '; } > /dev/null 2>&1') then
+          for _, case in ipairs({ { project, 'sub' }, { single, 'deep' } }) do
+            os.remove(tmp .. '/before.txt')
+            os.remove(tmp .. '/after.txt')
+            os.execute('cd ' .. quote(case[1]) .. ' && ' .. engine_name .. ' render ' .. case[2] .. '/doc.qmd --to '
+              .. format .. ' < /dev/null > ' .. quote(tmp .. '/render.log') .. ' 2>&1')
+            local expected = pandoc.path.filename(case[1]) .. '/' .. case[2]
+            for _, stage in ipairs({ 'before', 'after' }) do
+              local got = read(tmp .. '/' .. stage .. '.txt'):gsub('^.*/document%-dir[^/]*/', '')
+              check(got == expected, string.format('%s gives %s as the document directory %s `quarto` in %s',
+                engine_name, expected, stage, format), string.format('got %q; log: %s', got, read(tmp .. '/render.log'):sub(-400)))
+            end
+          end
+        else
+          io.stdout:write('skip ', engine_name, ' document directory in ', format, ': not on the PATH: ', needs, '\n')
+        end
+      end
+    end
+  end)
+end
+
 io.stdout:write('# engine routes on both engines\n')
 
 do
@@ -1513,8 +1615,8 @@ do
         classes = 'true',
       },
       q2 = {
-        blocks = 'Para/Emph', ['blocks-reason'] = blocks_reason, place = 'dependency', brand = 'nil',
-        ['brand-reason'] = 'this Quarto exposes no brand to Lua', ['has-brand'] = 'false',
+        blocks = 'Para/Emph', ['blocks-reason'] = blocks_reason, place = 'dependency', brand = 'table',
+        ['brand-reason'] = 'nil', ['has-brand'] = 'false',
         ['pdf-reason'] = 'nil', latex = 'true/nil', version = '2', classes = 'false',
       },
     }
@@ -1527,6 +1629,13 @@ do
 
     for _, engine_name in ipairs({ 'quarto', 'q2' }) do
       if os.execute(engine_name .. ' --version > /dev/null 2>&1') then
+        if engine_name == 'q2' and not q2_since('2.0.56-nightly') then
+          expected.q2['pdf-reason'] = 'this Quarto has no quarto.doc.pdf_engine'
+        end
+        if engine_name == 'q2' and not q2_since('2.0.56') then
+          expected.q2.brand = 'nil'
+          expected.q2['brand-reason'] = 'this Quarto exposes no brand to Lua'
+        end
         for _, output in ipairs({ 'doc.html', 'no-brand.html', 'chime.mp3' }) do
           os.remove(tmp .. '/' .. output)
         end
@@ -4287,9 +4396,16 @@ do
       for _, name in ipairs(pages) do
         local path = project .. '/_out/' .. name .. '.html'
         local page = read(path)
-        check(page:find('<iconify%-icon[^>]*icon="fluent%-emoji:exploding%-head"') ~= nil
-          and page:find('window.IconifyPreload=', 1, true) ~= nil,
-          engine .. ' renders the icon and runs the iconify filter on ' .. name, output:sub(-600))
+        check(page:find('window.IconifyPreload=', 1, true) ~= nil,
+          engine .. ' runs the iconify filter on ' .. name, output:sub(-600))
+        local has_icon = page:find('<iconify%-icon[^>]*icon="fluent%-emoji:exploding%-head"') ~= nil
+        if engine == 'quarto' or q2_since('2.0.56-nightly') then
+          check(has_icon, engine .. ' renders the icon on ' .. name, output:sub(-600))
+        else
+          -- The format names the extension in `shortcodes`, and this q2 reads only paths there.
+          check(not has_icon and output:find('Shortcode `iconify` is not recognized', 1, true) ~= nil,
+            engine .. ' does not know the iconify shortcode on ' .. name, output:sub(-600))
+        end
         local href = page:match('href="([^"?]*code%-window[^"?]*/style%.css)')
         check(href ~= nil and read(pandoc.path.directory(path) .. '/' .. href) ~= ''
           and page:find('cw-style-', 1, true) ~= nil,
