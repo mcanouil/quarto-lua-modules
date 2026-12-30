@@ -151,6 +151,49 @@ else
 	check "declare records a catalogued file in the manifest" 1
 fi
 
+# --sync runs the manifest checks of --set and --update before it changes
+# anything, so one bad source name leaves the whole tree as it was. The name is
+# part of a folder that --sync writes into and removes files from, so the
+# repository sits some levels deep: the folders a bad name reaches are all
+# inside WORK. The good source comes first, to show that nothing is written
+# even for the records before the bad one.
+snapshot() {
+	(cd "$1" && find . -name .git -prune -o -print | sort &&
+		find . -name .git -prune -o -type f -exec cksum {} + | sort)
+}
+
+case_number=0
+for bad_name in '../../..' '..' '.'; do
+	case_number=$((case_number + 1))
+	sandbox="${WORK}/names/${case_number}"
+	bad_repo="${sandbox}/a/b/c/repo"
+	bad_ext="${bad_repo}/_extensions/ext"
+	mkdir -p "${bad_ext}"
+	git init -q "${bad_repo}"
+	printf 'keep\n' >"${bad_repo}/keep.txt"
+	printf 'title: Ext\n' >"${bad_ext}/_extension.yml"
+	{
+		printf 'schema: 1\nsources:\n'
+		for source_name in demo "${bad_name}"; do
+			printf '  %s:\n' "${source_name}"
+			printf '    origin: "file://%s/upstream"\n' "${WORK}"
+			printf '    fetch: "{origin}/releases/download/{version}/{file}"\n'
+			printf '    version: "1.0.0"\n    licence: MIT\n'
+			printf '    files:\n      string.lua:\n        sha256: "%s"\n' "${sha_v1}"
+		done
+	} >"${bad_ext}/_dependencies.yml"
+	before="$(snapshot "${sandbox}")"
+	status=0
+	output="$("${VENDOR}" --repository "${bad_repo}" --sync 2>&1)" || status=$?
+	if [[ "${status}" -ne 0 ]] &&
+		[[ "${output}" == *"a source key must match"* ]] &&
+		[[ "$(snapshot "${sandbox}")" == "${before}" ]]; then
+		check "sync refuses the source name '${bad_name}' and changes nothing" 0
+	else
+		check "sync refuses the source name '${bad_name}' and changes nothing" 1
+	fi
+done
+
 # A missing mode is refused, with usage.
 if "${VENDOR}" --repository "${repo}" >/dev/null 2>&1; then
 	check "a run with no mode is refused" 1

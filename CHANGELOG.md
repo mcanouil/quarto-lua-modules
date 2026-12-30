@@ -5,6 +5,7 @@
 - feat: `git.parse_remote_url` reads the repository path from a remote address.
 - fix: `git.get_repository` no longer returns the remote address, with any password or token in it, when it cannot read the name. It now reads names with a dot and keeps every GitLab subgroup, and uses the same parser on every system.
 - fix: On Quarto 2, `engine.document_dir` now returns the right folder in a filter that runs after `quarto` in Typst, Word and the other formats that Pandoc writes. When no route gives that folder, it returns `nil` and a reason, and `git.get_repository` returns `nil` too.
+- fix: `vendor.sh --sync` now checks a whole manifest, as `--set` and `--update` do, before it writes or removes any file. A source name can no longer point outside `_vendor/`, and a source with no `licence` is now refused. (#69)
 - docs: The reference now says that `engine.brand` gives the brand in every filter from Quarto 2.0.56.
 - perf: `embedded.load` reads the Quarto version once, and no longer at each call of a bundled filter. A page with many bundled filters renders a little faster.
 
