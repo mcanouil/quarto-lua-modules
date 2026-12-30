@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 2.23.0 (2026-12-30)
+
 - feat: `git.parse_remote_url` reads the repository path from a remote address.
 - feat: `string.json_for_script` writes a Lua value as JSON that is safe inside a `<script>` element. (#70)
 - fix: `git.get_repository` no longer returns the remote address, with any password or token in it, when it cannot read the name. It now reads names with a dot and keeps every GitLab subgroup, and uses the same parser on every system.
