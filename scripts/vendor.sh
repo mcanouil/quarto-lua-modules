@@ -1127,10 +1127,10 @@ check_source_shape() {
 # emitting a file that validation would then reject.
 #
 # --sync, --set and --update run this over the whole manifest before they
-# change a single file. Checking only the source being moved is not enough: the
-# writer emits every source, so a sibling that could not be written would
-# block the rewrite after the moved files were already installed, leaving
-# the tree and the manifest disagreeing.
+# change a single file. Checking only the source being moved is not enough:
+# the writer emits every source, so a sibling that could not be written would
+# block the rewrite after the moved files were already installed, leaving the
+# tree and the manifest disagreeing.
 check_records() {
 	local path="$1"
 
