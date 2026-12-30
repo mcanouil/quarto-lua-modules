@@ -102,7 +102,7 @@ local EXPECTED = {
     'is_custom_colour', 'luminance', 'contrast_ratio' },
   ['content-extraction'] = { 'extract_section', 'remove_sections', 'extract_div', 'find_block', 'protect_headers',
     'parse_sections', 'extract_code_metadata' },
-  git = { 'get_repository' },
+  git = { 'parse_remote_url', 'get_repository' },
   embedded = { 'load' },
   engine = { 'project_repo_url', 'project_site_url', 'project_kind', 'project_metadata', 'document_dir',
     'slide_level', 'is_output', 'string_to_blocks', 'decorated_code_block', 'bundle_resources',
@@ -1272,6 +1272,55 @@ end
 io.stdout:write('# git\n')
 
 do
+  local git = load_module('git')
+
+  --- Check one remote address as git prints it, and with `.git`, a final
+  --- slash, and both.
+  local function parses(expected, address)
+    for _, suffix in ipairs({ '', '.git', '/', '.git/' }) do
+      returns(string.format('`git.parse_remote_url` reads %q', address .. suffix),
+        expected, git.parse_remote_url, address .. suffix)
+    end
+  end
+
+  parses('owner/repo', 'https://host.example/owner/repo')
+  parses('owner/repo', 'https://user:placeholder@host.example/owner/repo')
+  parses('owner/repo', 'git@host.example:owner/repo')
+  parses('owner/repo', 'git@[2001:db8::1]:owner/repo')
+  parses('owner/repo', 'ssh://git@host.example:2222/owner/repo')
+  parses('owner/repo', 'git://host.example/owner/repo')
+  parses('owner/owner.github.io', 'https://host.example/owner/owner.github.io')
+  parses('owner/re.po', 'git@host.example:owner/re.po')
+  parses('group/sub/project', 'https://host.example/group/sub/project')
+  parses('group/sub/project', 'git@host.example:group/sub/project')
+
+  --- @type string[] Addresses that name no repository on a host
+  local refused = {
+    '',
+    '/srv/git/owner/repo',
+    '../owner/repo',
+    'owner/repo',
+    'C:/git/owner/repo',
+    'C:\\git\\owner\\repo',
+    'file:///srv/git/owner/repo',
+    'https://host.example/repo',
+    'https://host.example/',
+    'git@host.example:repo',
+    'https://user:place/holder@host.example/owner/repo',
+    'user:placeholder@host.example:owner/repo',
+    'helper::https://host.example/owner/repo',
+    'fatal: not a git repository',
+  }
+  for _, address in ipairs(refused) do
+    returns(string.format('`git.parse_remote_url` gives nil for %q', address),
+      nil, git.parse_remote_url, address)
+  end
+  returns('`git.parse_remote_url` gives nil for nil', nil, git.parse_remote_url, nil)
+  returns('`git.parse_remote_url` ignores the line ending that git prints', 'owner/repo',
+    git.parse_remote_url, 'https://host.example/owner/repo.git\r\n')
+end
+
+do
   -- Quarto 2 keeps the working directory of the process, so the tests run
   -- from this repository and check that the remote comes from the repository
   -- that holds the document instead.
@@ -1289,6 +1338,12 @@ do
       _G.quarto = { doc = { input_file = repo .. '/doc.qmd' } }
       returns('`git.get_repository` reads the remote of the repository that holds the document',
         'example/doc-repo', git.get_repository)
+
+      assert(os.execute('git -C ' .. quote(repo)
+        .. ' remote set-url origin https://user:placeholder@host.example/owner/owner.github.io'),
+        'cannot change the remote of the test repository')
+      returns('`git.get_repository` keeps the credentials of the remote out of the name',
+        'owner/owner.github.io', git.get_repository)
 
       _G.quarto = { doc = { input_file = plain .. '/doc.qmd' } }
       returns('`git.get_repository` gives nil for a document outside a repository',
