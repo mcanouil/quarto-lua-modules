@@ -368,9 +368,6 @@ end
 -- DOCUMENT AND WRITER VALUES
 -- ============================================================================
 
---- The reason that `M.document_dir` gives when only a wrong directory is known.
-local NO_DOCUMENT_REASON = 'this Quarto does not name the document in a filter after quarto'
-
 --- Tell whether a path is a directory.
 --- @param path string The path to test
 --- @return boolean is_dir
@@ -423,7 +420,10 @@ function M.document_dir()
       return pandoc.path.directory(input), nil
     end
     local dir = resource_path_dir()
-    return dir, dir == nil and NO_DOCUMENT_REASON or nil
+    if dir == nil then
+      return nil, 'this Quarto does not name the document in a filter after quarto'
+    end
+    return dir, nil
   end
   local dir = os.getenv('QUARTO_DOCUMENT_PATH')
   if str.is_empty(dir) then
@@ -502,7 +502,7 @@ local function path_exists(path)
     handle:close()
     return true
   end
-  return (pcall(pandoc.system.list_directory, path))
+  return is_directory(path)
 end
 
 --- Parse Markdown into blocks.
