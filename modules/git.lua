@@ -26,6 +26,7 @@ local function load_sibling(filename)
 end
 
 local engine = load_sibling('engine.lua')
+local str = load_sibling('string.lua')
 
 -- ============================================================================
 -- GIT REPOSITORY UTILITIES
@@ -55,10 +56,10 @@ function M.parse_remote_url(url)
   if is_empty(url) then
     return nil
   end
-  url = url:match('^%s*(.-)%s*$')
+  url = str.trim(url)
 
   local path
-  local scheme, rest = url:match('^([%a][%w+.-]*)://(.*)$')
+  local scheme, rest = url:match('^(%a[%w+.-]*)://(.*)$')
   if scheme then
     if not REMOTE_SCHEMES[scheme:lower()] then
       return nil
@@ -80,7 +81,7 @@ function M.parse_remote_url(url)
     return nil
   end
 
-  path = path:gsub('^/+', ''):gsub('/+$', ''):gsub('%.git$', ''):gsub('/+$', '')
+  path = path:match('^/*(.-)/*$'):gsub('%.git$', ''):gsub('/+$', '')
 
   -- `@` and `:` are in no repository name, but are in an address that was
   -- split at the wrong place, where part of a password would be in the path.
