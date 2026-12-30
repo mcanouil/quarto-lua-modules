@@ -101,7 +101,7 @@ It needs `metadata.lua` and `string.lua`.
 | `project_site_url(meta)` | `string` or `nil`, reason | Returns `website.site-url`, else `book.site-url`, by the same rule as `project_repo_url`. |
 | `project_kind(meta)` | `'book'`, `'website'` or `nil`, reason | Returns `'book'` when the project has a `book` map, else `'website'` when it has a `website` map. Returns `nil` for any other project and for a single file. |
 | `project_metadata(meta)` | table or `nil`, reason | Returns `{ website = ..., book = ... }`, the project maps as plain Lua tables. Text and numbers are strings on both engines, lists are arrays, and booleans stay booleans. Outside a project, both maps are `nil`, so test `website` or `book`, not the table. Returns `nil` and the reason of `project_repo_url` when the maps cannot be read. |
-| `document_dir()` | `string` or `nil` | Returns the directory of the document being rendered, from `quarto.doc.input_file`. When that is missing, it reads `QUARTO_DOCUMENT_PATH`. |
+| `document_dir()` | `string` or `nil`, reason | Returns the directory of the document being rendered, from `quarto.doc.input_file`. When that is missing, it reads `QUARTO_DOCUMENT_PATH`. In Quarto 2, a filter after `quarto` gets a directory in `quarto.doc.input_file` for each format that Pandoc writes, such as Typst and Word. The function then reads the resource path of Pandoc. When that path does not hold the document, it returns `nil` and the reason `this Quarto does not name the document in a filter after quarto`. |
 | `slide_level(meta)` | integer | Returns the Reveal.js slide level. Quarto 1 gives it in `PANDOC_WRITER_OPTIONS.slide_level`, and Quarto 2 in the `slide-level` metadata. Returns 2 when nothing sets it. |
 | `is_output(kind)` | `boolean` | Returns whether the output is of `kind`: `html`, `revealjs`, `typst` or `docx`. It uses `quarto.format.is_<kind>_output()` when it exists, and the `FORMAT` test of Quarto 1 otherwise. Any other kind raises an error. |
 
@@ -250,7 +250,7 @@ It needs `engine.lua` (and so `metadata.lua`, `string.lua` and `logging.lua`).
 | Function | Returns | What it does |
 | --- | --- | --- |
 | `parse_remote_url(url)` | `string` or `nil` | Returns the repository path of a remote address, such as `owner/repo` or `group/sub/project`, or `nil` for a local path or other text. |
-| `get_repository()` | `string` or `nil` | Returns the repository path of the `origin` remote of the repository that holds the document, read with `parse_remote_url`, or `nil` when there is none. |
+| `get_repository()` | `string` or `nil` | Returns the repository path of the `origin` remote of the repository that holds the document, read with `parse_remote_url`. Returns `nil` when there is none, and when `engine.document_dir` gives a reason. |
 
 : Functions of `git.lua`. {.striped .hover tbl-colwidths="[30,15,55]"}
 

@@ -95,7 +95,8 @@ end
 --- Reads the remote of the repository that holds the document being rendered.
 --- Quarto 2 keeps the working directory of the process, so git runs in
 --- `engine.document_dir()`, and in the working directory only when that gives
---- no directory.
+--- no directory and no reason. With a reason, the working directory can be in
+--- another repository, so there is no name to give.
 --- Engine status: by design (q2).
 --- Reason: q2 renders pages in parallel, so it never changes the working directory of the process.
 --- Upstream: https://github.com/quarto-dev/q2/blob/84d1e0d76/crates/pampa/src/lua/process_view.rs#L5-L10
@@ -103,7 +104,10 @@ end
 --- @usage local repo = M.get_repository()
 function M.get_repository()
   local is_windows = package.config:sub(1, 1) == '\\'
-  local dir = engine.document_dir()
+  local dir, reason = engine.document_dir()
+  if reason then
+    return nil
+  end
   local git = 'git'
   if dir and is_windows then
     git = 'git -C "' .. dir .. '"'
