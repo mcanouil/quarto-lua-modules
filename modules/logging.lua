@@ -10,15 +10,35 @@ local M = {}
 -- LOGGING UTILITIES
 -- ============================================================================
 
---- Format and log an error message with extension prefix.
---- Provides standardised error messages with consistent formatting across extensions.
+--- Log an error with the extension prefix, then end the render with exit status 1.
+--- Use it when the extension cannot go on. A message that lets the render
+--- continue is a warning, so use `log_warning` for it.
 --- Format: [extension-name] Message with details.
+---
+--- In Quarto 1, `os.exit` ends the process, so there is no page. In Quarto 2,
+--- `os.exit` raises an error that does not hold the message, so the message is
+--- raised in its place. In a filter, that ends the render with no page. In a
+--- shortcode, Quarto 2 stops only the shortcode and still writes the page, and
+--- the logged error gives exit status 1.
+---
+--- Engine status: undecided (Quarto 1).
+--- Reason: Quarto 1 logs an error raised in a filter and still renders the document, so the function calls `os.exit`.
+--- Upstream: not filed
+--- Remove when: an error raised in a filter ends the render in Quarto 1.
 ---
 --- @param extension_name string The name of the extension (e.g., "external", "lua-env")
 --- @param message string The error message to display
---- @usage M.log_error("external", "Could not open file 'example.md'.")
-function M.log_error(extension_name, message)
-  quarto.log.error('[' .. extension_name .. '] ' .. message)
+--- @usage M.fail("external", "Could not open file 'example.md'.")
+function M.fail(extension_name, message)
+  local text = '[' .. extension_name .. '] ' .. message
+  quarto.log.error(text)
+  -- Engine status: undecided (q2).
+  -- Reason: q2 drops the log messages of a filter that calls `os.exit`.
+  -- Upstream: not filed
+  -- Remove when: q2 shows the messages logged before `os.exit`.
+  if not pcall(os.exit, 1) then
+    error(text, 0)
+  end
 end
 
 --- Format and log a warning message with extension prefix.
