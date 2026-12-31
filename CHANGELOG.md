@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- feat: `schema_check.shortcode` takes an optional third argument, a function that returns the content to keep when `enabled` is `false`. Without it, a shortcode that is off still prints nothing.
+- feat: `schema_check.shortcode` takes an optional third argument, a function that returns the content to keep when `enabled` is `false`. Without it, a shortcode that is off still prints nothing. (#72)
 
 ## 2.23.0 (2026-12-30)
 
