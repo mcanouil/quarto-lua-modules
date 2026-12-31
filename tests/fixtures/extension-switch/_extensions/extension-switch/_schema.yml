@@ -13,3 +13,10 @@ options:
 shortcodes:
   switch:
     description: "Writes SC-ON."
+  switch-text:
+    description: "Writes TEXT-ON, or its text when the extension is off."
+    arguments:
+      - name: text
+        type: string
+        required: true
+        description: "The text to keep."

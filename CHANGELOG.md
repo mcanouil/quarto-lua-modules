@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- feat: `schema_check.shortcode` takes an optional third argument, a function that returns the content to keep when `enabled` is `false`. Without it, a shortcode that is off still prints nothing.
+
 ## 2.23.0 (2026-12-30)
 
 - feat: `git.parse_remote_url` reads the repository path from a remote address.

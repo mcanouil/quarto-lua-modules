@@ -1002,19 +1002,29 @@ function M.guard(checker, filters, options)
   return guarded
 end
 
---- Wrap a shortcode handler so it returns nothing when the extension is
---- switched off for the document.
+--- Wrap a shortcode handler so it returns nothing, or its fallback, when the
+--- extension is switched off for the document.
 ---
 --- The options are read from the metadata of the first call only, so a page
 --- with many calls reports each finding once.
 --- A switched off call returns nothing and logs nothing.
+---
+--- A shortcode whose argument is content gives a `fallback`, which returns that
+--- content for a switched off call. It gets the arguments of the handler.
+--- The handler does not run, so its `checker:call` does not check the call, and
+--- the fallback must accept a call with a missing argument.
+--- A fallback that returns nil gives the same nothing as no fallback.
+--- A fallback that is not a function is reported as `misuse` and ignored.
+---
 --- A handler that is not a function, such as a misspelt name that reads nil,
 --- is reported as `misuse`, and every call then returns nothing.
 --- @param checker Checker The checker of the extension
 --- @param handler function The shortcode handler
+--- @param fallback function|nil Returns the content of a switched off call
 --- @return function wrapped A handler with the same arguments
 --- @usage return { ['iconify'] = schema_check.shortcode(checker, iconify) }
-function M.shortcode(checker, handler)
+--- @usage return { ['animate'] = schema_check.shortcode(checker, animate, text_only) }
+function M.shortcode(checker, handler, fallback)
   require_checker(checker, 'shortcode')
 
   -- A shortcode alone in its paragraph runs in block context. One empty
@@ -1039,10 +1049,21 @@ function M.shortcode(checker, handler)
     end
   end
 
+  if fallback ~= nil and type(fallback) ~= 'function' then
+    checker:_report('misuse', 'schema-check: `shortcode` was given a '
+      .. type(fallback) .. ' as its fallback, not a function')
+    checker:_settle()
+    fallback = nil
+  end
+
   local switch = new_switch(checker)
   return function(args, kwargs, meta, raw_args, context)
     if not switch(meta) then
-      return nothing(context)
+      local kept = fallback and fallback(args, kwargs, meta, raw_args, context)
+      if kept == nil then
+        return nothing(context)
+      end
+      return kept
     end
     return handler(args, kwargs, meta, raw_args, context)
   end
