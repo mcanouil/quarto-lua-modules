@@ -93,6 +93,25 @@ local function quote(text)
   return "'" .. text:gsub("'", "'\\''") .. "'"
 end
 
+--- Copy the modules into the `_vendor` folder of an extension.
+local function vendor_modules(extension)
+  local vendor = extension .. '/_vendor/quarto-lua-modules'
+  pandoc.system.make_directory(vendor, true)
+  assert(os.execute('cp ' .. quote(here .. 'modules') .. '/*.lua ' .. quote(vendor)),
+    'cannot copy the modules into ' .. vendor)
+end
+
+--- Run `fn`, and return the status of every `os.exit` call it makes.
+local function exit_codes(fn)
+  local codes = {}
+  local counting_exit = os.exit
+  os.exit = function(code) codes[#codes + 1] = code end
+  local ok, err = pcall(fn)
+  os.exit = counting_exit
+  assert(ok, err)
+  return codes
+end
+
 --- Tell whether the q2 on the PATH is a release or later, from `q2 --version`.
 --- A nightly comes before the release that it names: `2.0.56-nightly.20261229`
 --- comes before `2.0.56`, and not before `2.0.56-nightly`.
@@ -123,7 +142,7 @@ local EXPECTED = {
     'add_format_resource', 'add_html_dependency', 'brand', 'document_has_brand', 'pdf_engine',
     'use_latex_package', 'version_list', 'writes_source_code_classes' },
   html = { 'raw_header', 'get_extension_version', 'ensure_html_dependency', 'reset_dependencies' },
-  logging = { 'log_error', 'log_warning', 'log_output', 'log_debug' },
+  logging = { 'fail', 'log_warning', 'log_output', 'log_debug' },
   lookup = { 'is_valid_value', 'in_array', 'keyword_to_value', 'size_to_css' },
   metadata = { 'get_extension_config', 'get_metadata_value', 'check_deprecated_config',
     'get_option_with_fallbacks', 'get_options', 'get_project_metadata', 'get_project_repo_url' },
@@ -702,12 +721,29 @@ do
     },
   }
 
-  for _, fn in ipairs({ 'log_error', 'log_warning', 'log_output', 'log_debug' }) do
+  for _, fn in ipairs({ 'log_warning', 'log_output', 'log_debug' }) do
     recorded = {}
     local ok, err = pcall(logging[fn], 'demo', 'a message')
     check(ok and recorded[1] == '[demo] a message',
       string.format('`logging.%s` prefixes the extension name', fn),
       ok and tostring(recorded[1]) or ('raised: ' .. tostring(err)))
+  end
+
+  -- `os.exit` ends the process in Quarto 1 and raises an error in Quarto 2.
+  do
+    recorded = {}
+    local codes = exit_codes(function() logging.fail('demo', 'a message') end)
+    equal(codes[1], 1, '`logging.fail` ends the render with exit status 1')
+    equal(recorded[1], '[demo] a message', '`logging.fail` logs the message with the extension name')
+
+    recorded = {}
+    local previous_exit = os.exit
+    os.exit = function() error('os.exit(1)') end
+    local ok, err = pcall(logging.fail, 'demo', 'a message')
+    os.exit = previous_exit
+    check(not ok and err == '[demo] a message',
+      '`logging.fail` raises the message when `os.exit` raises an error', tostring(err))
+    equal(recorded[1], '[demo] a message', '`logging.fail` logs the message before it raises it')
   end
 
   _G.quarto = previous
@@ -1911,8 +1947,7 @@ do
       end,
       -- The module discards the first return here, unlike on the options pass,
       -- where `valid` gates whether the errors are reported at all. A finding
-      -- about a call is reported whatever the verdict, and the level it gets
-      -- comes from the kind of finding rather than from the validator. So
+      -- about a call is reported whatever the verdict. So
       -- `spec.call` carries no `valid`: setting one would say nothing.
       validate_shortcode = function(name, args, kwargs, entry)
         -- Kept so a check can read what the module handed over, not only what
@@ -2008,7 +2043,7 @@ do
     check(ok, 'an unreadable schema does not raise', not ok and tostring(checker) or nil)
     if ok then
       equal(#recorded, 1, 'an unreadable schema is reported once')
-      equal(recorded[1] and recorded[1].level, 'error', 'an unreadable schema is an error')
+      equal(recorded[1] and recorded[1].level, 'warning', 'an unreadable schema is a warning')
       equal(recorded[1] and recorded[1].message,
         '[demo] Could not open schema file: _schema.yml',
         'the validator message is reported unchanged, with the extension name')
@@ -2071,8 +2106,8 @@ do
     equal(spec.schema_path, '../_schema.yml',
       'a schema that cannot be read was looked for at the given path')
     equal(#recorded, 1, 'a schema absent from the given path is reported once')
-    equal(recorded[1] and recorded[1].level, 'error',
-      'a schema absent from the given path is an error')
+    equal(recorded[1] and recorded[1].level, 'warning',
+      'a schema absent from the given path is a warning')
     equal(recorded[1] and recorded[1].message,
       '[demo] Could not open schema file: ../_schema.yml',
       'the validator message names the path it was given')
@@ -2261,7 +2296,7 @@ do
     check(ok, 'a schema with no sections does not raise', not ok and tostring(err) or nil)
   end
 
-  -- An option the schema rejects is an error: it names a value the extension
+  -- An option the schema rejects is reported: it names a value the extension
   -- cannot use, and the author has to correct it.
   do
     install_stubs()
@@ -2274,7 +2309,7 @@ do
     }), 'demo')
     checker:options({})
     equal(#recorded, 1, 'a rejected option is reported once')
-    equal(recorded[1] and recorded[1].level, 'error', 'a rejected option is an error')
+    equal(recorded[1] and recorded[1].level, 'warning', 'a rejected option is a warning')
     equal(recorded[1] and recorded[1].message,
       '[demo] inline: must be of type "boolean", got "string".',
       'the rejected option message is reported unchanged')
@@ -2360,8 +2395,8 @@ do
 
     equal(checker:option('enabled'), nil, '`option` before `options` answers nothing')
     equal(#recorded, 1, '`option` before `options` is reported once')
-    equal(recorded[1] and recorded[1].level, 'error',
-      '`option` before `options` is an error, because the caller gets no value')
+    equal(recorded[1] and recorded[1].level, 'warning',
+      '`option` before `options` is a warning, because the caller gets no value')
     equal(recorded[1] and recorded[1].message,
       '[demo] schema-check: `option("enabled")` was called before `options`',
       'the message names the key and the call that was missed')
@@ -2381,7 +2416,7 @@ do
 
     equal(checker:option({}), nil, '`option` given a table answers nothing')
     equal(#recorded, 1, '`option` given a table is reported once')
-    equal(recorded[1] and recorded[1].level, 'error', 'a key that is not a string is an error')
+    equal(recorded[1] and recorded[1].level, 'warning', 'a key that is not a string is a warning')
     check(recorded[1] and recorded[1].message:find('must be a string', 1, true) ~= nil,
       'the message says a key must be a string',
       recorded[1] and recorded[1].message or 'nothing was reported')
@@ -2545,7 +2580,7 @@ do
     returns('enabled before options is misuse, and answers true', true,
       function() return checker:enabled() end)
     equal(#recorded, 1, 'enabled before options is reported once')
-    equal(recorded[1] and recorded[1].level, 'error', 'enabled before options is an error')
+    equal(recorded[1] and recorded[1].level, 'warning', 'enabled before options is a warning')
     local message = recorded[1] and recorded[1].message or ''
     check(message:find('`enabled', 1, true) ~= nil and message:find('`options`', 1, true) ~= nil,
       'the message names `enabled` and `options`', message)
@@ -2609,7 +2644,7 @@ do
     local checker = switch_checker(true)
     local text = guarded_text(checker, { Str = to_y })
     equal(#recorded, 1, 'guard reports a single table')
-    equal(recorded[1] and recorded[1].level, 'error', 'a single table is a misuse error')
+    equal(recorded[1] and recorded[1].level, 'warning', 'a single table is a misuse warning')
     equal(text, 'y', 'guard still wraps a single table')
   end
 
@@ -2617,7 +2652,7 @@ do
     local checker = switch_checker(true)
     local guarded = check_mod.guard(checker, 'filters')
     equal(#recorded, 1, 'guard reports a value that is not a table')
-    equal(recorded[1] and recorded[1].level, 'error', 'a value that is not a table is a misuse error')
+    equal(recorded[1] and recorded[1].level, 'warning', 'a value that is not a table is a misuse warning')
     equal(#guarded, 1, 'guard returns only the options table for a value that is not a table')
   end
 
@@ -2628,7 +2663,7 @@ do
     local ok, guarded = pcall(check_mod.guard, checker, { function() end, { Str = to_y } })
     check(ok, 'guard does not raise on an entry that is not a table', tostring(guarded))
     equal(#recorded, 1, 'guard reports an entry that is not a table')
-    equal(recorded[1] and recorded[1].level, 'error', 'an entry that is not a table is a misuse error')
+    equal(recorded[1] and recorded[1].level, 'warning', 'an entry that is not a table is a misuse warning')
     equal(ok and #guarded, 2, 'guard skips an entry that is not a table and keeps the rest')
   end
 
@@ -2664,7 +2699,7 @@ do
     local checker = switch_checker(false)
     local text = run_guarded(check_mod.guard(checker, { { Str = to_y } }, 'Str'))
     equal(#recorded, 1, 'guard reports options that are not a table')
-    equal(recorded[1] and recorded[1].level, 'error', 'options that are not a table are a misuse error')
+    equal(recorded[1] and recorded[1].level, 'warning', 'options that are not a table are a misuse warning')
     equal(text, 'x', 'guard gates every handler when the options are not a table')
   end
 
@@ -2672,7 +2707,7 @@ do
     local checker = switch_checker(false)
     local text = run_guarded(check_mod.guard(checker, { { Str = to_y } }, { ungated = { 1, 'Str' } }))
     equal(#recorded, 1, 'guard reports an ungated entry that is not a string')
-    equal(recorded[1] and recorded[1].level, 'error', 'an ungated entry that is not a string is a misuse error')
+    equal(recorded[1] and recorded[1].level, 'warning', 'an ungated entry that is not a string is a misuse warning')
     equal(text, 'y', 'guard keeps the valid ungated entries')
   end
 
@@ -2777,7 +2812,7 @@ do
   do
     local wrapped = check_mod.shortcode(switch_checker(true), nil)
     equal(#recorded, 1, 'shortcode reports a handler that is not a function')
-    equal(recorded[1] and recorded[1].level, 'error', 'a handler that is not a function is a misuse error')
+    equal(recorded[1] and recorded[1].level, 'warning', 'a handler that is not a function is a misuse warning')
     local ok, result = pcall(wrapped, {}, {}, {}, {}, 'inline')
     check(ok and result ~= nil and #result == 0 and pandoc.utils.type(result) == 'Inlines',
       'shortcode with no handler returns empty inlines', tostring(result))
@@ -2830,7 +2865,7 @@ do
   do
     local wrapped = check_mod.shortcode(switch_checker(false), function() end, 'text')
     equal(#recorded, 1, 'shortcode reports a fallback that is not a function')
-    equal(recorded[1] and recorded[1].level, 'error', 'a fallback that is not a function is a misuse error')
+    equal(recorded[1] and recorded[1].level, 'warning', 'a fallback that is not a function is a misuse warning')
     local ok, result = pcall(wrapped, {}, {}, {}, {}, 'inline')
     check(ok and pandoc.utils.type(result) == 'Inlines' and #result == 0,
       'shortcode ignores a fallback that is not a function', tostring(result))
@@ -2961,8 +2996,8 @@ do
     check(ok and merged == given, 'the attributes are handed back unchanged',
       'a different table')
     equal(#recorded, 1, 'a validator without `validate_attributes` is reported once')
-    equal(recorded[1] and recorded[1].level, 'error',
-      'a validator that cannot check attributes is an error')
+    equal(recorded[1] and recorded[1].level, 'warning',
+      'a validator that cannot check attributes is a warning')
 
     -- The condition belongs to the render, not to the element. A filter calls
     -- this once per element, so a stale vendored validator would otherwise
@@ -3015,7 +3050,7 @@ do
     local other = check_mod.new(stub_validator(spec), 'demo')
     equal(other:attributes({ flag = 'yes' }, {}), nil, '`attributes` given a table group answers nothing')
     equal(#recorded, 1, 'a group that is not a string is reported once')
-    equal(recorded[1].level, 'error', 'a group that is not a string is an error')
+    equal(recorded[1].level, 'warning', 'a group that is not a string is a warning')
   end
 
   -- Checking one output format's options. Quarto merges the options of the
@@ -3047,8 +3082,8 @@ do
     check(spec.format_calls[1].meta == meta,
       'the check reads the metadata `options` was given', tostring(spec.format_calls[1].meta))
     equal(#recorded, 1, 'a rejected format option is reported')
-    equal(recorded[1] and recorded[1].level, 'error',
-      'a rejected format option is an error, as a rejected document option is')
+    equal(recorded[1] and recorded[1].level, 'warning',
+      'a rejected format option is a warning, as a rejected document option is')
 
     -- A filter may ask more than once in one render. The answer is the same,
     -- and repeating the finding would fill the log the way `options` refuses to.
@@ -3069,16 +3104,16 @@ do
     local early = check_mod.new(stub_validator(spec), 'demo')
     equal(early:format('mcanouil-html'), nil, '`format` before `options` answers nothing')
     equal(#recorded, 1, '`format` before `options` is reported once')
-    equal(recorded[1] and recorded[1].level, 'error',
-      '`format` before `options` is an error, because the caller gets no value')
+    equal(recorded[1] and recorded[1].level, 'warning',
+      '`format` before `options` is a warning, because the caller gets no value')
 
     install_stubs()
     local checker = check_mod.new(stub_validator(spec), 'demo')
     checker:options({})
     equal(checker:format({}), nil, '`format` given a table answers nothing')
     equal(#recorded, 1, 'a format name that is not a string is reported once')
-    equal(recorded[1] and recorded[1].level, 'error',
-      'a format name that is not a string is an error')
+    equal(recorded[1] and recorded[1].level, 'warning',
+      'a format name that is not a string is a warning')
   end
 
   -- A schema with no `formats` section has nothing to say about a format, and
@@ -3185,7 +3220,7 @@ do
     local checker = check_mod.new(stub_validator(spec), 'demo')
     equal(checker:cells({ dpi = '300' }, nil), nil, '`cells` without a language answers nothing')
     equal(#recorded, 1, 'a missing language is reported once')
-    equal(recorded[1] and recorded[1].level, 'error', 'a missing language is an error')
+    equal(recorded[1] and recorded[1].level, 'warning', 'a missing language is a warning')
 
     install_stubs()
     local other = check_mod.new(stub_validator(spec), 'demo')
@@ -3212,8 +3247,8 @@ do
     check(ok and merged == given, 'the cell options are handed back unchanged',
       'a different table')
     equal(#recorded, 1, 'a validator without `validate_cells` is reported once')
-    equal(recorded[1] and recorded[1].level, 'error',
-      'a validator that cannot check cells is an error')
+    equal(recorded[1] and recorded[1].level, 'warning',
+      'a validator that cannot check cells is a warning')
 
     checker:cells({ dpi = '72' }, 'typst')
     checker:cells({ dpi = '96' }, 'python')
@@ -3292,21 +3327,19 @@ do
     equal(#recorded, 0, 'a call the schema accepts reports nothing')
   end
 
-  -- A kind with no severity is a fault in the module, and it says so rather
-  -- than passing the finding off at a level nobody chose.
+  -- An unknown kind is a fault in the module, and the message says so.
   do
     install_stubs()
     local checker = check_mod.new(stub_validator({ schema = schema_with({}) }), 'demo')
     local ok, err = pcall(checker._report, checker, 'not-a-kind', 'a finding')
-    check(ok, 'an unmapped severity does not raise', not ok and tostring(err) or nil)
-    equal(recorded[1] and recorded[1].level, 'error', 'an unmapped severity is an error')
+    check(ok, 'an unknown kind does not raise', not ok and tostring(err) or nil)
+    equal(recorded[1] and recorded[1].level, 'warning', 'an unknown kind is a warning')
     equal(recorded[1] and recorded[1].message,
-      '[demo] schema-check has no severity for "not-a-kind": a finding',
-      'an unmapped severity names the kind it could not report')
+      '[demo] schema-check has no kind "not-a-kind": a finding',
+      'an unknown kind is named in the message')
   end
 
-  -- A missing required argument is the one call finding that is an error,
-  -- because without it the shortcode renders nothing.
+  -- A missing required argument gives one message, which replaces the validator's own.
   do
     install_stubs()
     local checker = check_mod.new(stub_validator({
@@ -3315,7 +3348,7 @@ do
     }), 'demo')
     checker:call('iconify', {}, {})
     equal(#recorded, 1, 'a missing required argument is reported once')
-    equal(recorded[1] and recorded[1].level, 'error', 'a missing required argument is an error')
+    equal(recorded[1] and recorded[1].level, 'warning', 'a missing required argument is a warning')
     equal(recorded[1] and recorded[1].message,
       '[demo] The "iconify" shortcode needs its "icon" argument. ' ..
       'For example: {{< iconify fa6-brands:github >}}.',
@@ -3373,17 +3406,6 @@ do
       check(checker:element({ t = 'Div', classes = {}, identifier = '', attributes = attributes })
         == attributes, 'an `attributes` section that is not a map checks nothing', 'a different table')
     end
-  end
-
-  --- Run `fn`, and return the status of every `os.exit` call it makes.
-  local function exit_codes(fn)
-    local codes = {}
-    local counting_exit = os.exit
-    os.exit = function(code) codes[#codes + 1] = code end
-    local ok, err = pcall(fn)
-    os.exit = counting_exit
-    assert(ok, err)
-    return codes
   end
 
   --- An element as a filter receives it, with the four fields `element` reads.
@@ -3452,7 +3474,7 @@ do
       'a different table')
     checker:element(element_of('Span', {}, '', {}))
     equal(#recorded, 1, 'element: an old validator is reported once')
-    equal(recorded[1] and recorded[1].level, 'error', 'element: an old validator is an error')
+    equal(recorded[1] and recorded[1].level, 'warning', 'element: an old validator is a warning')
 
     install_stubs()
     validator = stub_validator({
@@ -3482,7 +3504,7 @@ do
     local ok, resolved = pcall(checker.element, checker, nil)
     check(ok, 'element: a missing element does not raise', not ok and tostring(resolved) or nil)
     equal(resolved, nil, 'element: a missing element resolves nothing')
-    equal(recorded[1] and recorded[1].level, 'error', 'element: a missing element is a misuse')
+    equal(recorded[1] and recorded[1].level, 'warning', 'element: a missing element is a misuse')
   end
 
   do
@@ -3517,7 +3539,7 @@ do
     equal(recorded[1] and recorded[1].message, '[demo] size: expected integer, got x.',
       'strict: the finding is the message')
     equal(recorded[1] and recorded[1].level, 'error',
-      'strict: an error kind is logged as an error, whatever its level for authors')
+      'strict: an error kind is logged as an error')
     for _, kind in ipairs({ 'schema', 'misuse', 'missing_argument', 'option_error', 'call_error',
       'format_error', 'cell_error', 'outdated_validator', 'not-a-kind' }) do
       equal(#report_and_settle(checker, kind), 1, 'strict: ' .. kind .. ' ends the render')
@@ -3544,7 +3566,10 @@ do
     local codes = exit_codes(function()
       checker:element(element_of('Div', {}, '', { size = 'x', mode = 'z' }))
     end)
-    equal(#recorded, 2, 'strict: every error of one check is logged')
+    equal(#recorded, 1, 'strict: the errors of one check are logged as one message')
+    equal(recorded[1] and recorded[1].message,
+      '[demo] size: expected integer, got x.\n[demo] mode: must be one of: a, b, got z.',
+      'strict: the message holds every error of the check')
     equal(#codes, 1, 'strict: one check that finds two errors ends the render once')
     equal(#exit_codes(function() checker:element(element_of('Span', {}, '', {})) end), 1,
       'strict: the next check that finds an error ends the render again')
@@ -3626,9 +3651,7 @@ do
     local extension = tmp .. '/_extensions/element-check'
     assert(os.execute('cp -R ' .. quote(here .. 'tests/fixtures/element-check/_extensions') .. ' '
       .. quote(tmp)), 'cannot copy the element-check fixture into ' .. tmp)
-    pandoc.system.make_directory(extension .. '/_vendor/quarto-lua-modules', true)
-    assert(os.execute('cp ' .. quote(here .. 'modules') .. '/*.lua '
-      .. quote(extension .. '/_vendor/quarto-lua-modules')), 'cannot copy the modules into ' .. extension)
+    vendor_modules(extension)
     write(tmp .. '/valid.qmd', document('2'))
     write(tmp .. '/invalid.qmd', document('x'))
 
@@ -3691,9 +3714,7 @@ do
     local extension = tmp .. '/_extensions/extension-switch'
     assert(os.execute('cp -R ' .. quote(fixture .. '_extensions') .. ' ' .. quote(tmp)),
       'cannot copy the extension-switch fixture into ' .. tmp)
-    pandoc.system.make_directory(extension .. '/_vendor/quarto-lua-modules', true)
-    assert(os.execute('cp ' .. quote(here .. 'modules') .. '/*.lua '
-      .. quote(extension .. '/_vendor/quarto-lua-modules')), 'cannot copy the modules into ' .. extension)
+    vendor_modules(extension)
     write(tmp .. '/_quarto.yml', 'project:\n  type: default\nrevealjs-switch:\n  enabled: true\n')
     write(tmp .. '/on.qmd', document(''))
     write(tmp .. '/off.qmd', document('revealjs-switch:\n  enabled: false\n') .. missing)
@@ -3721,16 +3742,11 @@ do
         check(html:find('TEXT-ON', 1, true) ~= nil and html:find('KEPT', 1, true) == nil,
           engine_name .. ' runs the handler, not the fallback, when `enabled` is `true`', html:sub(-400))
 
-        -- Quarto 2 ends with exit status 1 when a shortcode logs an error, and
-        -- Quarto 1 does not. Both still write the whole page.
         ok, log = render('missing')
-        equal(ok, engine_name == 'quarto',
-          engine_name .. ' gives its own exit status for a missing required argument')
+        check(ok, engine_name .. ' renders a page that has a call with a missing argument', log:sub(-400))
         check(log:find('needs its "text" argument', 1, true) ~= nil,
           engine_name .. ' reports a missing required argument when `enabled` is `true`', log:sub(-400))
-        local page = io.open(tmp .. '/missing.html', 'r')
-        html = page and page:read('a') or ''
-        if page then page:close() end
+        html = read(tmp .. '/missing.html')
         check(html:find('TEXT-ON', 1, true) ~= nil and html:find('<p>END</p>', 1, true) ~= nil,
           engine_name .. ' writes the rest of a page that has a call with a missing argument', html:sub(-400))
 
@@ -3788,6 +3804,80 @@ do
           engine_name .. ' gives no warning for a bare extensions.<name> key', log:sub(-400))
       else
         io.stdout:write('skip ', engine_name, ' extension switch checks: ', engine_name,
+          ' is not on the PATH\n')
+      end
+    end
+  end)
+end
+
+io.stdout:write('# warning or failure on both engines\n')
+
+do
+  --- Render the `warn-or-fail` fixture with each engine on the PATH. A wrong
+  --- option is a warning, and strict mode and `logging.fail` end the render.
+  --- Each case runs in a filter and in a shortcode, because Quarto 2 handles
+  --- an error of each in its own way.
+  local fixtures = here .. 'tests/fixtures/'
+
+  local function document(front, body)
+    return '---\ntitle: Warn or fail\nformat: html\n' .. front .. '---\n\n' .. body .. '\n\nEND\n'
+  end
+
+  pandoc.system.with_temporary_directory('warn-or-fail-both', function(tmp)
+    local extension = tmp .. '/_extensions/warn-or-fail'
+    assert(os.execute('cp -R ' .. quote(fixtures .. 'warn-or-fail/_extensions') .. ' ' .. quote(tmp)),
+      'cannot copy the warn-or-fail fixture into ' .. tmp)
+    assert(os.execute('cp -R ' .. quote(fixtures .. 'element-check/_extensions/element-check/_vendor') .. ' '
+      .. quote(extension .. '/_vendor')), 'cannot copy the validator into ' .. extension)
+    vendor_modules(extension)
+
+    local filters = 'filters:\n  - warn-or-fail\n'
+    local wrong = 'extensions:\n  warn-or-fail:\n    size: x\n    mode: z\n'
+    write(tmp .. '/options-filter.qmd', document(filters .. wrong, 'FILTER'))
+    write(tmp .. '/options-shortcode.qmd', document(wrong, '{{< wf-options >}}'))
+    write(tmp .. '/fail-filter.qmd', document(filters, 'FILTER-FAIL'))
+    write(tmp .. '/fail-shortcode.qmd', document('', '{{< wf-fail >}}'))
+
+    for _, engine_name in ipairs({ 'quarto', 'q2' }) do
+      if os.execute(engine_name .. ' --version > /dev/null 2>&1') then
+        --- Render one file, and return its exit status, its log and its page.
+        local function render(name, strict)
+          local log = tmp .. '/' .. name .. '.log'
+          os.remove(tmp .. '/' .. name .. '.html')
+          local _, _, status = os.execute('cd ' .. quote(tmp) .. ' && QUARTO_SCHEMA_STRICT='
+            .. (strict and '1 ' or ' ') .. engine_name .. ' render ' .. name .. '.qmd > ' .. quote(log) .. ' 2>&1')
+          return status, read(log), read(tmp .. '/' .. name .. '.html')
+        end
+
+        for _, where in ipairs({ 'filter', 'shortcode' }) do
+          local prefix = engine_name .. ', in a ' .. where .. ': '
+          local function names_both(log)
+            return log:find('[warn-or-fail] size: must be', 1, true) ~= nil
+              and log:find('[warn-or-fail] mode: must be', 1, true) ~= nil
+          end
+
+          local status, log, html = render('options-' .. where, false)
+          equal(status, 0, prefix .. 'a wrong option gives exit status 0')
+          -- Quarto 2 shows only the first of several warnings from one shortcode call.
+          if engine_name == 'q2' and where == 'shortcode' then
+            check(log:find('[warn-or-fail] ', 1, true) ~= nil, prefix .. 'a wrong option is reported', log:sub(-400))
+          else
+            check(names_both(log), prefix .. 'every wrong option is reported', log:sub(-400))
+          end
+          check(html:find(where:upper() .. '-RAN', 1, true) ~= nil and html:find('<p>END</p>', 1, true) ~= nil,
+            prefix .. 'a wrong option leaves the whole page', html:sub(-400))
+
+          status, log = render('options-' .. where, true)
+          equal(status, 1, prefix .. 'a wrong option gives exit status 1 in strict mode')
+          check(names_both(log), prefix .. 'strict mode shows every wrong option', log:sub(-400))
+
+          status, log = render('fail-' .. where, false)
+          equal(status, 1, prefix .. '`logging.fail` gives exit status 1')
+          check(log:find('[warn-or-fail] The ' .. where .. ' cannot go on.', 1, true) ~= nil,
+            prefix .. '`logging.fail` shows its message', log:sub(-400))
+        end
+      else
+        io.stdout:write('skip ', engine_name, ' warning or failure checks: ', engine_name,
           ' is not on the PATH\n')
       end
     end

@@ -1,0 +1,11 @@
+# Schema for the warn-or-fail test fixture.
+
+$schema: https://m.canouil.dev/quarto-wizard/assets/schema/v2/extension-schema.json
+options:
+  size:
+    type: integer
+    default: 1
+  mode:
+    type: string
+    enum: [a, b]
+    default: a
