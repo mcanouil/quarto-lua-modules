@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 3.0.0 (2026-12-31)
+
 - feat: `logging.fail` writes an error message and ends the render with exit status 1, on Quarto 1 and Quarto 2.
 - refactor: Remove `logging.log_error`, because an error that lets the render continue gives a different exit status on each engine. Use `logging.log_warning` when the render can continue, and `logging.fail` when it cannot.
 - refactor: `schema-check.lua` now reports every finding as a warning, so a wrong option no longer makes Quarto 2 end with exit status 1. Strict mode still ends the render, and now shows every finding of a shortcode on Quarto 2.
