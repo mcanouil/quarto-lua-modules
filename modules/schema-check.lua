@@ -49,7 +49,7 @@
 --- Nothing here stops a render unless the environment variable
 --- `QUARTO_SCHEMA_STRICT` is `1`. A schema is configuration, and a fault in the
 --- configuration must not remove the document. Strict mode is for the CI of an
---- extension's own repository, where a finding of an error kind must fail the
+--- extension's own repository, where a finding of a strict kind must fail the
 --- build. Authors never set it.
 ---
 --- Outside strict mode, every finding is a warning. Both engines then write the
@@ -86,10 +86,6 @@ local str = load_sibling('string.lua')
 
 --- Whether each kind of finding ends the render in strict mode. This is the
 --- only place that decides it.
----
---- Outside strict mode, every kind is a warning, because the render continues.
---- An error would end the render in Quarto 2 with exit status 1, and in Quarto 1
---- with exit status 0.
 ---
 --- `misuse` reports a fault in the extension that calls this module, not in the
 --- document. `outdated_validator` reports a vendored validator that lacks a
@@ -206,8 +202,6 @@ local Checker = {}
 Checker.__index = Checker
 
 --- Report one finding as a warning, or keep it for `_settle` in strict mode.
---- In strict mode, a strict kind goes into `failures`, and `_settle` ends the
---- render with all of them once the check is complete.
 --- A kind with no entry in `KINDS` is a fault in this module. The message says
 --- so, and the kind counts as strict.
 --- @param kind string A key of `KINDS`

@@ -93,6 +93,25 @@ local function quote(text)
   return "'" .. text:gsub("'", "'\\''") .. "'"
 end
 
+--- Copy the modules into the `_vendor` folder of an extension.
+local function vendor_modules(extension)
+  local vendor = extension .. '/_vendor/quarto-lua-modules'
+  pandoc.system.make_directory(vendor, true)
+  assert(os.execute('cp ' .. quote(here .. 'modules') .. '/*.lua ' .. quote(vendor)),
+    'cannot copy the modules into ' .. vendor)
+end
+
+--- Run `fn`, and return the status of every `os.exit` call it makes.
+local function exit_codes(fn)
+  local codes = {}
+  local counting_exit = os.exit
+  os.exit = function(code) codes[#codes + 1] = code end
+  local ok, err = pcall(fn)
+  os.exit = counting_exit
+  assert(ok, err)
+  return codes
+end
+
 --- Tell whether the q2 on the PATH is a release or later, from `q2 --version`.
 --- A nightly comes before the release that it names: `2.0.56-nightly.20261229`
 --- comes before `2.0.56`, and not before `2.0.56-nightly`.
@@ -712,19 +731,15 @@ do
 
   -- `os.exit` ends the process in Quarto 1 and raises an error in Quarto 2.
   do
-    local previous_exit = os.exit
-    local code
     recorded = {}
-    os.exit = function(status) code = status end
-    local ok, err = pcall(logging.fail, 'demo', 'a message')
-    os.exit = previous_exit
-    check(ok and code == 1, '`logging.fail` ends the render with exit status 1',
-      ok and tostring(code) or ('raised: ' .. tostring(err)))
+    local codes = exit_codes(function() logging.fail('demo', 'a message') end)
+    equal(codes[1], 1, '`logging.fail` ends the render with exit status 1')
     equal(recorded[1], '[demo] a message', '`logging.fail` logs the message with the extension name')
 
     recorded = {}
+    local previous_exit = os.exit
     os.exit = function() error('os.exit(1)') end
-    ok, err = pcall(logging.fail, 'demo', 'a message')
+    local ok, err = pcall(logging.fail, 'demo', 'a message')
     os.exit = previous_exit
     check(not ok and err == '[demo] a message',
       '`logging.fail` raises the message when `os.exit` raises an error', tostring(err))
@@ -3393,17 +3408,6 @@ do
     end
   end
 
-  --- Run `fn`, and return the status of every `os.exit` call it makes.
-  local function exit_codes(fn)
-    local codes = {}
-    local counting_exit = os.exit
-    os.exit = function(code) codes[#codes + 1] = code end
-    local ok, err = pcall(fn)
-    os.exit = counting_exit
-    assert(ok, err)
-    return codes
-  end
-
   --- An element as a filter receives it, with the four fields `element` reads.
   local function element_of(t, classes, identifier, attributes)
     return { t = t, classes = classes, identifier = identifier, attributes = attributes }
@@ -3647,9 +3651,7 @@ do
     local extension = tmp .. '/_extensions/element-check'
     assert(os.execute('cp -R ' .. quote(here .. 'tests/fixtures/element-check/_extensions') .. ' '
       .. quote(tmp)), 'cannot copy the element-check fixture into ' .. tmp)
-    pandoc.system.make_directory(extension .. '/_vendor/quarto-lua-modules', true)
-    assert(os.execute('cp ' .. quote(here .. 'modules') .. '/*.lua '
-      .. quote(extension .. '/_vendor/quarto-lua-modules')), 'cannot copy the modules into ' .. extension)
+    vendor_modules(extension)
     write(tmp .. '/valid.qmd', document('2'))
     write(tmp .. '/invalid.qmd', document('x'))
 
@@ -3712,9 +3714,7 @@ do
     local extension = tmp .. '/_extensions/extension-switch'
     assert(os.execute('cp -R ' .. quote(fixture .. '_extensions') .. ' ' .. quote(tmp)),
       'cannot copy the extension-switch fixture into ' .. tmp)
-    pandoc.system.make_directory(extension .. '/_vendor/quarto-lua-modules', true)
-    assert(os.execute('cp ' .. quote(here .. 'modules') .. '/*.lua '
-      .. quote(extension .. '/_vendor/quarto-lua-modules')), 'cannot copy the modules into ' .. extension)
+    vendor_modules(extension)
     write(tmp .. '/_quarto.yml', 'project:\n  type: default\nrevealjs-switch:\n  enabled: true\n')
     write(tmp .. '/on.qmd', document(''))
     write(tmp .. '/off.qmd', document('revealjs-switch:\n  enabled: false\n') .. missing)
@@ -3746,9 +3746,7 @@ do
         check(ok, engine_name .. ' renders a page that has a call with a missing argument', log:sub(-400))
         check(log:find('needs its "text" argument', 1, true) ~= nil,
           engine_name .. ' reports a missing required argument when `enabled` is `true`', log:sub(-400))
-        local page = io.open(tmp .. '/missing.html', 'r')
-        html = page and page:read('a') or ''
-        if page then page:close() end
+        html = read(tmp .. '/missing.html')
         check(html:find('TEXT-ON', 1, true) ~= nil and html:find('<p>END</p>', 1, true) ~= nil,
           engine_name .. ' writes the rest of a page that has a call with a missing argument', html:sub(-400))
 
@@ -3831,9 +3829,7 @@ do
       'cannot copy the warn-or-fail fixture into ' .. tmp)
     assert(os.execute('cp -R ' .. quote(fixtures .. 'element-check/_extensions/element-check/_vendor') .. ' '
       .. quote(extension .. '/_vendor')), 'cannot copy the validator into ' .. extension)
-    pandoc.system.make_directory(extension .. '/_vendor/quarto-lua-modules', true)
-    assert(os.execute('cp ' .. quote(here .. 'modules') .. '/*.lua '
-      .. quote(extension .. '/_vendor/quarto-lua-modules')), 'cannot copy the modules into ' .. extension)
+    vendor_modules(extension)
 
     local filters = 'filters:\n  - warn-or-fail\n'
     local wrong = 'extensions:\n  warn-or-fail:\n    size: x\n    mode: z\n'
@@ -3850,10 +3846,7 @@ do
           os.remove(tmp .. '/' .. name .. '.html')
           local _, _, status = os.execute('cd ' .. quote(tmp) .. ' && QUARTO_SCHEMA_STRICT='
             .. (strict and '1 ' or ' ') .. engine_name .. ' render ' .. name .. '.qmd > ' .. quote(log) .. ' 2>&1')
-          local page = io.open(tmp .. '/' .. name .. '.html', 'r')
-          local html = page and page:read('a') or ''
-          if page then page:close() end
-          return status, read(log), html
+          return status, read(log), read(tmp .. '/' .. name .. '.html')
         end
 
         for _, where in ipairs({ 'filter', 'shortcode' }) do

@@ -15,11 +15,7 @@ local M = {}
 --- continue is a warning, so use `log_warning` for it.
 --- Format: [extension-name] Message with details.
 ---
---- In Quarto 1, `os.exit` ends the process, so there is no page. In Quarto 2,
---- `os.exit` raises an error that does not hold the message, so the message is
---- raised in its place. In a filter, that ends the render with no page. In a
---- shortcode, Quarto 2 stops only the shortcode and still writes the page, and
---- the logged error gives exit status 1.
+--- In a shortcode, Quarto 2 still writes the page, and ends with exit status 1.
 ---
 --- Engine status: undecided (Quarto 1).
 --- Reason: Quarto 1 logs an error raised in a filter and still renders the document, so the function calls `os.exit`.
