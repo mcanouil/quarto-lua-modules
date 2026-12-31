@@ -2783,8 +2783,6 @@ do
       'shortcode with no handler returns empty inlines', tostring(result))
   end
 
-  -- A third argument prints the content of a call that is switched off. It
-  -- gets the arguments of the handler, and nothing checks the call for it.
   do
     local called = false
     local given

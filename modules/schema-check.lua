@@ -1007,20 +1007,19 @@ end
 ---
 --- The options are read from the metadata of the first call only, so a page
 --- with many calls reports each finding once.
---- A switched off call returns nothing and logs nothing.
+--- Without a fallback, a switched off call returns nothing and logs nothing.
 ---
 --- A shortcode whose argument is content gives a `fallback`, which returns that
 --- content for a switched off call. It gets the arguments of the handler.
 --- The handler does not run, so its `checker:call` does not check the call, and
 --- the fallback must accept a call with a missing argument.
---- A fallback that returns nil gives the same nothing as no fallback.
 --- A fallback that is not a function is reported as `misuse` and ignored.
 ---
 --- A handler that is not a function, such as a misspelt name that reads nil,
 --- is reported as `misuse`, and every call then returns nothing.
 --- @param checker Checker The checker of the extension
 --- @param handler function The shortcode handler
---- @param fallback function|nil Returns the content of a switched off call
+--- @param fallback function|nil Returns the content of a switched off call, or nil for nothing
 --- @return function wrapped A handler with the same arguments
 --- @usage return { ['iconify'] = schema_check.shortcode(checker, iconify) }
 --- @usage return { ['animate'] = schema_check.shortcode(checker, animate, text_only) }
