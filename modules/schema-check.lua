@@ -51,6 +51,11 @@
 --- configuration must not remove the document. Strict mode is for the CI of an
 --- extension's own repository, where a finding of an error kind must fail the
 --- build. Authors never set it.
+---
+--- Outside strict mode, both engines write the whole page after a finding that
+--- is logged as an error. Quarto 1 then ends with exit status 0. Quarto 2 ends
+--- with exit status 1, as it does for each error that a filter or a shortcode
+--- logs. A warning does not change the exit status.
 
 local M = {}
 
