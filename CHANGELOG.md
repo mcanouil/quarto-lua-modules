@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 2.24.0 (2026-12-31)
+
 - feat: `schema_check.shortcode` takes an optional third argument, a function that returns the content to keep when `enabled` is `false`. Without it, a shortcode that is off still prints nothing. (#72)
 - docs: The reference now says that Quarto 2 writes the page and ends with exit status 1 when a filter or a shortcode logs an error. Quarto 1 ends with exit status 0.
 
