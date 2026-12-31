@@ -3681,7 +3681,8 @@ do
     string.format('catalogue %s, fixture %s', tostring(catalogue), tostring(vendored)))
 
   local body = 'x {{< switch >}}\n\n{{< switch >}}\n\n'
-    .. 'y {{< switch-text KEPT-INLINE >}}\n\n{{< switch-text KEPT-BLOCK >}}\n\n{{< switch-text >}}\n'
+    .. 'y {{< switch-text KEPT-INLINE >}}\n\n{{< switch-text KEPT-BLOCK >}}\n'
+  local missing = '\n{{< switch-text >}}\n'
   local function document(front)
     return '---\ntitle: Switch\nformat: html\nfilters:\n  - extension-switch\n' .. front .. '---\n\n' .. body
   end
@@ -3695,7 +3696,8 @@ do
       .. quote(extension .. '/_vendor/quarto-lua-modules')), 'cannot copy the modules into ' .. extension)
     write(tmp .. '/_quarto.yml', 'project:\n  type: default\nrevealjs-switch:\n  enabled: true\n')
     write(tmp .. '/on.qmd', document(''))
-    write(tmp .. '/off.qmd', document('revealjs-switch:\n  enabled: false\n'))
+    write(tmp .. '/off.qmd', document('revealjs-switch:\n  enabled: false\n') .. missing)
+    write(tmp .. '/missing.qmd', document('') .. missing .. '\nEND\n')
     write(tmp .. '/old.qmd', document('extensions:\n  extension-switch:\n    enabled: false\n'))
     write(tmp .. '/bare.qmd', document('extensions:\n  extension-switch:\n'))
 
@@ -3718,8 +3720,19 @@ do
           engine_name .. ' runs the shortcode when `enabled` is `true`', html:sub(-400))
         check(html:find('TEXT-ON', 1, true) ~= nil and html:find('KEPT', 1, true) == nil,
           engine_name .. ' runs the handler, not the fallback, when `enabled` is `true`', html:sub(-400))
+
+        -- Quarto 2 ends with exit status 1 when a shortcode logs an error, and
+        -- Quarto 1 does not. Both still write the whole page.
+        ok, log = render('missing')
+        equal(ok, engine_name == 'quarto',
+          engine_name .. ' gives its own exit status for a missing required argument')
         check(log:find('needs its "text" argument', 1, true) ~= nil,
-          engine_name .. ' checks a call when `enabled` is `true`', log:sub(-400))
+          engine_name .. ' reports a missing required argument when `enabled` is `true`', log:sub(-400))
+        local page = io.open(tmp .. '/missing.html', 'r')
+        html = page and page:read('a') or ''
+        if page then page:close() end
+        check(html:find('TEXT-ON', 1, true) ~= nil and html:find('<p>END</p>', 1, true) ~= nil,
+          engine_name .. ' writes the rest of a page that has a call with a missing argument', html:sub(-400))
 
         ok, log = render('off')
         check(ok, engine_name .. ' renders a page with the extension off, block shortcode included',
