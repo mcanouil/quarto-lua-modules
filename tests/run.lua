@@ -2783,6 +2783,59 @@ do
       'shortcode with no handler returns empty inlines', tostring(result))
   end
 
+  do
+    local called = false
+    local given
+    local kept = pandoc.Inlines({ pandoc.Str('kept') })
+    local wrapped = check_mod.shortcode(switch_checker(false), function() called = true end,
+      function(...)
+        given = table.pack(...)
+        return kept
+      end)
+    local call = { { 'text' }, { colour = 'red' }, {}, { 'text' }, 'inline' }
+    local result = wrapped(table.unpack(call))
+    check(rawequal(result, kept), 'shortcode returns what the fallback returns when disabled', tostring(result))
+    check(not called, 'shortcode does not call the handler when the fallback answers')
+    equal(given and given.n, 5, 'the fallback gets as many arguments as the handler')
+    for position, value in ipairs(call) do
+      check(given ~= nil and rawequal(given[position], value),
+        'the fallback gets argument ' .. position .. ' of the handler', tostring(given and given[position]))
+    end
+    equal(#recorded, 0, 'shortcode with a fallback logs nothing when disabled')
+  end
+
+  do
+    local called = false
+    local answer = pandoc.Str('icon')
+    local wrapped = check_mod.shortcode(switch_checker(true), function() return answer end,
+      function() called = true end)
+    equal(wrapped({}, {}, {}, {}, 'inline'), answer, 'shortcode with a fallback calls the handler when enabled')
+    check(not called, 'shortcode does not call the fallback when enabled')
+  end
+
+  -- A fallback returns nil when the call has no content to keep. Quarto 1
+  -- prints the source of the shortcode for a nil result, so the wrapper
+  -- answers as it does without a fallback.
+  do
+    local wrapped = check_mod.shortcode(switch_checker(false), function() end, function() return nil end)
+    local result = wrapped({}, {}, {}, {}, 'block')
+    check(pandoc.utils.type(result) == 'Blocks' and #result == 1
+      and result[1].t == 'Plain' and #result[1].content == 0,
+      'a fallback that returns nil gives one empty Plain in block context', tostring(result))
+    result = wrapped({}, {}, {}, {}, 'inline')
+    check(pandoc.utils.type(result) == 'Inlines' and #result == 0,
+      'a fallback that returns nil gives empty inlines in inline context', tostring(result))
+  end
+
+  do
+    local wrapped = check_mod.shortcode(switch_checker(false), function() end, 'text')
+    equal(#recorded, 1, 'shortcode reports a fallback that is not a function')
+    equal(recorded[1] and recorded[1].level, 'error', 'a fallback that is not a function is a misuse error')
+    local ok, result = pcall(wrapped, {}, {}, {}, {}, 'inline')
+    check(ok and pandoc.utils.type(result) == 'Inlines' and #result == 0,
+      'shortcode ignores a fallback that is not a function', tostring(result))
+  end
+
   -- A value that is not a checker, such as swapped arguments, has no channel
   -- to report through, so the wrappers raise at load time with a message
   -- that names the fault.
@@ -3627,7 +3680,8 @@ do
     'the extension-switch fixture vendors the validator release the catalogue pins',
     string.format('catalogue %s, fixture %s', tostring(catalogue), tostring(vendored)))
 
-  local body = 'x {{< switch >}}\n\n{{< switch >}}\n'
+  local body = 'x {{< switch >}}\n\n{{< switch >}}\n\n'
+    .. 'y {{< switch-text KEPT-INLINE >}}\n\n{{< switch-text KEPT-BLOCK >}}\n\n{{< switch-text >}}\n'
   local function document(front)
     return '---\ntitle: Switch\nformat: html\nfilters:\n  - extension-switch\n' .. front .. '---\n\n' .. body
   end
@@ -3662,6 +3716,10 @@ do
           engine_name .. ' runs the filter when `enabled` is `true`', html:sub(-400))
         check(html:find('SC-ON', 1, true) ~= nil,
           engine_name .. ' runs the shortcode when `enabled` is `true`', html:sub(-400))
+        check(html:find('TEXT-ON', 1, true) ~= nil and html:find('KEPT', 1, true) == nil,
+          engine_name .. ' runs the handler, not the fallback, when `enabled` is `true`', html:sub(-400))
+        check(log:find('needs its "text" argument', 1, true) ~= nil,
+          engine_name .. ' checks a call when `enabled` is `true`', log:sub(-400))
 
         ok, log = render('off')
         check(ok, engine_name .. ' renders a page with the extension off, block shortcode included',
@@ -3672,6 +3730,14 @@ do
         check(html:find('SC-ON', 1, true) == nil,
           engine_name .. ' skips the shortcode, inline and in its own block, when a page sets `enabled: false`',
           html:sub(-400))
+        check(html:find('y KEPT-INLINE', 1, true) ~= nil and html:find('<p>KEPT-BLOCK</p>', 1, true) ~= nil,
+          engine_name .. ' prints the fallback, inline and in its own block, when a page sets `enabled: false`',
+          html:sub(-400))
+        check(html:find('TEXT-ON', 1, true) == nil,
+          engine_name .. ' skips the handler of a shortcode with a fallback when a page sets `enabled: false`',
+          html:sub(-400))
+        check(log:find('needs its "text" argument', 1, true) == nil,
+          engine_name .. ' does not check a call when a page sets `enabled: false`', log:sub(-400))
         check(html:find('<p>x', 1, true) ~= nil,
           engine_name .. ' keeps the page text when the extension is off', html:sub(-400))
         check(not html:find('<p>%s*</p>'),
