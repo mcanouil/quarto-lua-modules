@@ -165,6 +165,20 @@ local function is_quarto1()
 end
 EOF
 
+expect_run "none is valid on the definition of the public is_quarto_1" 0 stdout $'none\tengine.lua:is_quarto_1\t-' engine.lua <<'EOF'
+--- Engine status: none.
+function M.is_quarto_1()
+  return quarto.version < '2'
+end
+EOF
+
+expect_run "a call of the public is_quarto_2 needs a block" 1 stderr "engine.lua:3: \`is_quarto_2(\`" engine.lua <<'EOF'
+--- Engine status: none.
+function M.a()
+  return M.is_quarto_2()
+end
+EOF
+
 expect_run "a call of is_quarto2 needs a block" 1 stderr "engine.lua:3: \`is_quarto2(\`" engine.lua <<'EOF'
 --- Engine status: none.
 function M.a()

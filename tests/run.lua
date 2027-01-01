@@ -1273,17 +1273,18 @@ do
       { '2.0.56', false, true },
       { '0', false, true },
     }) do
-      _G.quarto = { version = pandoc.types.Version(case[1]) }
-      equal(engine.is_quarto_1(), case[2], string.format('`engine.is_quarto_1` for version %s', case[1]))
-      equal(engine.is_quarto_2(), case[3], string.format('`engine.is_quarto_2` for version %s', case[1]))
+      with_version(case[1], function()
+        equal(engine.is_quarto_1(), case[2], string.format('`engine.is_quarto_1` for version %s', case[1]))
+        equal(engine.is_quarto_2(), case[3], string.format('`engine.is_quarto_2` for version %s', case[1]))
+      end)
     end
-    _G.quarto = {}
-    equal(engine.is_quarto_1(), false, '`engine.is_quarto_1` without a version')
-    equal(engine.is_quarto_2(), false, '`engine.is_quarto_2` without a version')
-    _G.quarto = nil
-    equal(engine.is_quarto_1(), false, '`engine.is_quarto_1` without the quarto global')
-    equal(engine.is_quarto_2(), false, '`engine.is_quarto_2` without the quarto global')
-    _G.quarto = {}
+    local previous_quarto = _G.quarto
+    for _, case in ipairs({ { {}, 'without a version' }, { false, 'without the quarto global' } }) do
+      _G.quarto = case[1] or nil
+      equal(engine.is_quarto_1(), false, '`engine.is_quarto_1` ' .. case[2])
+      equal(engine.is_quarto_2(), false, '`engine.is_quarto_2` ' .. case[2])
+    end
+    _G.quarto = previous_quarto
 
     -- is_output
     local previous_format = FORMAT
