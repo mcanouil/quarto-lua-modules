@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 3.1.0 (2027-01-01)
+
 - feat: `engine.is_quarto_1` and `engine.is_quarto_2` tell which Quarto runs a filter, for code that has to differ between the two.
 
 ## 3.0.0 (2026-12-31)
