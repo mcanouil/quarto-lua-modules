@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 3.1.1 (2027-01-01)
+
 - fix: `alt-text.filter` no longer causes the warning Q-11-7 about `FloatRefTarget` on each page that Quarto 2 renders. (#80)
 - fix: `alt-text.filter` no longer warns on Quarto 2 about the images of a figure div that has a `fig-alt`. (#82)
 - fix: On Quarto 1, `alt-text.filter` now gives the `fig-alt` of a figure div to its images. Before, an HTML page had the text only on the `<div>`, where a screen reader does not read it. (#83)
