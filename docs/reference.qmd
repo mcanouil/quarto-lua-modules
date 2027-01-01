@@ -26,7 +26,7 @@ For a figure such as `::: {#fig-plot fig-alt="A plot."}`, Quarto 1 writes the te
 The filter writes the text on each image of the figure, as Quarto 2 does.
 
 - An image that has its own `fig-alt` or `alt` keeps it.
-- An image with a description in a line of text keeps the description as its `alt`.
+- An image with a description in a line of text keeps the description as its `alt`, also when the figure has no `fig-alt`.
 - An image whose description is its caption gets the text of the figure.
 - An image in a nested figure or table does not get the text, so the filter warns when that figure or table has no alt text.
 
