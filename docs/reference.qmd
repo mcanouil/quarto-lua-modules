@@ -18,7 +18,7 @@ Warns about figures and images that have no alt text.
 | --- | --- | --- |
 | `has_alt(image)` | `boolean` | Tells whether the image sets `fig-alt` or `alt`, or has a description. |
 | `message(name, prefix)` | `string` | Builds the warning for a figure or image, with the extension name in brackets. |
-| `filter(prefix)` | `table` | Returns a Pandoc filter with `Figure` and `Image` handlers, and a `FloatRefTarget` handler in Quarto 1, the only engine that has this element. It warns once for each figure or image with no alt text. |
+| `filter(prefix)` | `table` | Returns a Pandoc filter with `Figure` and `Image` handlers. It also has a `FloatRefTarget` handler in Quarto 1, the only engine that has this element, and a `Div` handler in Quarto 2. It warns once for each figure or image with no alt text. A `fig-alt` on a figure div counts for the images in it. |
 
 : Functions of `alt-text.lua`. {.striped .hover tbl-colwidths="[30,15,55]"}
 

@@ -609,38 +609,68 @@ end
 io.stdout:write('# alt-text on both engines\n')
 
 do
-  local page = table.concat({
-    '---', 'title: Alt', 'format: html', 'filters:', '  - alt.lua', '---', '',
-    '![](bare.png)', '',
-    '![](image.png){#fig-image}', '',
-    '::: {#fig-div}', '', '![](div.png)', '', 'Caption.', '', ':::', '',
-    '![](alt.png){#fig-alt fig-alt="Text"}', '',
-    'See @fig-image and @fig-div.',
-  }, '\n') .. '\n'
+  local function div(attributes, ...)
+    return '::: {' .. attributes .. '}\n\n' .. table.concat({ ... }, '\n\n') .. '\n\n:::\n'
+  end
+  local function page(filters)
+    return table.concat({
+      '---', 'title: Alt', 'format: html', 'filters: [' .. filters .. ']', '---', '',
+      '![](bare.png)', '',
+      '![](image.png){#fig-image}', '',
+      '![](alt.png){#fig-alt fig-alt="Text"}', '',
+      div('#fig-div', '![](div.png)', 'Caption.'),
+      div('#fig-div-alt fig-alt="Text"', '![](div-alt.png)', 'Caption.'),
+      div('#fig-div-empty fig-alt=""', '![](div-empty.png)', 'Caption.'),
+      div('#fig-many', '![](many-1.png)', '![](many-2.png)', 'Caption.'),
+      div('#fig-many-alt fig-alt="Text"', '![](many-alt-1.png)', '![](many-alt-2.png)', 'Caption.'),
+      div('#fig-parent fig-alt="Text"', div('.box', '![](parent.png)'),
+        div('#fig-sub', '![](sub.png)', 'Caption.'), 'Caption.'),
+      div('fig-alt="Text"', '![](plain.png)'),
+      'See @fig-image and @fig-div.',
+    }, '\n') .. '\n'
+  end
+
   -- Quarto 2 keeps the div of a cross-referenced figure, so the image in it gives its source.
-  local expected = {
-    quarto = { 'bare.png', 'fig-image', 'fig-div' },
-    q2 = { 'bare.png', 'fig-image', 'div.png' },
+  -- It writes the `fig-alt` of that div to its images, but not to those of a subfigure.
+  local q2_names = { 'bare.png', 'fig-image', 'div.png', 'div-empty.png', 'many-1.png', 'many-2.png', 'sub.png', 'plain.png' }
+  -- After `quarto`, Quarto 1 has replaced each figure div, so each image gives its source, also with a `fig-alt`.
+  local positions = {
+    ['alt.lua, quarto'] = {
+      quarto = { 'bare.png', 'fig-image', 'fig-div', 'fig-div-empty', 'fig-many', 'plain.png' },
+      q2 = q2_names,
+    },
+    ['quarto, alt.lua'] = {
+      quarto = {
+        'bare.png', 'fig-image', 'div.png', 'div-alt.png', 'div-empty.png', 'many-1.png', 'many-2.png',
+        'many-alt-1.png', 'many-alt-2.png', 'parent.png', 'sub.png', 'plain.png',
+      },
+      q2 = q2_names,
+    },
   }
 
   pandoc.system.with_temporary_directory('alt-text-both', function(tmp)
     assert(os.execute('cp ' .. quote(here .. 'modules/alt-text.lua') .. ' ' .. quote(tmp)),
       'cannot copy alt-text.lua into ' .. tmp)
     write(tmp .. '/alt.lua', "return { dofile('alt-text.lua').filter('my-ext') }\n")
-    write(tmp .. '/page.qmd', page)
     for _, engine_name in ipairs({ 'quarto', 'q2' }) do
       if os.execute(engine_name .. ' --version > /dev/null 2>&1') then
-        local path = tmp .. '/' .. engine_name .. '.log'
-        local ok = os.execute('cd ' .. quote(tmp) .. ' && ' .. engine_name .. ' render page.qmd > ' .. quote(path) .. ' 2>&1')
-        local log = read(path)
-        check(ok, engine_name .. ' renders a page with the alt-text filter', log:sub(-400))
-        check(log:find('FloatRefTarget', 1, true) == nil,
-          engine_name .. ' gives no warning about the FloatRefTarget handler', log:sub(-400))
-        local _, total = log:gsub('has no alt text', '')
-        equal(total, #expected[engine_name], engine_name .. ' reports only the figures with no alt text, once each')
-        for _, name in ipairs(expected[engine_name]) do
-          check(log:find('Figure "' .. name .. '" has no alt text', 1, true) ~= nil,
-            engine_name .. ' reports ' .. name, log:sub(-400))
+        for filters, expected in pairs(positions) do
+          local label = engine_name .. ' with filters [' .. filters .. ']'
+          write(tmp .. '/page.qmd', page(filters))
+          local path = tmp .. '/' .. engine_name .. '.log'
+          local ok = os.execute('cd ' .. quote(tmp) .. ' && ' .. engine_name .. ' render page.qmd > ' .. quote(path) .. ' 2>&1')
+          local log = read(path)
+          check(ok, label .. ' renders a page with the alt-text filter', log:sub(-400))
+          check(log:find('FloatRefTarget', 1, true) == nil,
+            label .. ' gives no warning about the FloatRefTarget handler', log:sub(-400))
+          local names = {}
+          for name in log:gmatch('Figure "([^"]*)" has no alt text') do
+            names[#names + 1] = name
+          end
+          table.sort(names)
+          table.sort(expected[engine_name])
+          equal(table.concat(names, ' '), table.concat(expected[engine_name], ' '),
+            label .. ' reports only the figures with no alt text, once each')
         end
       else
         io.stdout:write('skip ', engine_name, ' alt-text checks: ', engine_name, ' is not on the PATH\n')
