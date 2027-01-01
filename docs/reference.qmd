@@ -12,15 +12,27 @@ The table at the top of [Vendoring](vendoring.qmd#copy-the-modules-a-module-need
 
 ## alt-text.lua
 
-Warns about figures and images that have no alt text.
+Warns about figures and images that have no alt text, and gives the alt text of a figure to its images.
 
 | Function | Returns | What it does |
 | --- | --- | --- |
 | `has_alt(image)` | `boolean` | Tells whether the image sets `fig-alt` or `alt`, or has a description. |
 | `message(name, prefix)` | `string` | Builds the warning for a figure or image, with the extension name in brackets. |
-| `filter(prefix)` | `table` | Returns a Pandoc filter with `Figure` and `Image` handlers. It also has a `FloatRefTarget` handler in Quarto 1, the only engine that has this element, and a `Div` handler in Quarto 2. It warns once for each figure or image with no alt text. A `fig-alt` on a figure div counts for the images in it. |
+| `filter(prefix)` | `table` | Returns a Pandoc filter with `Figure`, `Image` and `Div` handlers, and a `FloatRefTarget` handler in Quarto 1, the only engine that has this element. It warns once for each figure or image with no alt text. In Quarto 1, it also gives the `fig-alt` of a figure div to the images in it. |
 
 : Functions of `alt-text.lua`. {.striped .hover tbl-colwidths="[30,15,55]"}
+
+For a figure such as `::: {#fig-plot fig-alt="A plot."}`, Quarto 1 writes the text only on the `<div>` of an HTML page, so a screen reader does not read it.
+The filter writes the text on each image of the figure, as Quarto 2 does.
+
+- An image that has its own `fig-alt` or `alt` keeps it.
+- An image with a description in a line of text keeps the description as its `alt`.
+- An image whose description is its caption gets the text of the figure.
+- An image in a nested figure or table does not get the text, so the filter warns when that figure or table has no alt text.
+
+Put the filter before `quarto`.
+After `quarto`, Quarto 1 has already removed the descriptions, and the `fig-alt` of a figure that uses `layout-ncol`.
+The filter then gives a warning for each image that did not get the text.
 
 ## colour.lua
 
