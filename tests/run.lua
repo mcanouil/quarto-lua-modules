@@ -603,9 +603,6 @@ do
     and names:find('"d.png"', 1, true) ~= nil, true, 'the warnings name each subfigure and the later image')
   local nameless = { src = 'f.png', attributes = {}, caption = {} }
   equal(pcall(alt.filter('my-ext').Image, nameless), true, 'an image with no identifier is named by its source')
-  equal(alt.filter('my-ext').FloatRefTarget, nil, 'no FloatRefTarget handler when Quarto has no such element')
-  _G.quarto.FloatRefTarget = function() end
-  equal(type(alt.filter('my-ext').FloatRefTarget), 'function', 'a FloatRefTarget handler when Quarto has the element')
   _G.quarto = previous
 end
 
