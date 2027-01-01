@@ -44,11 +44,11 @@ end
 --- identifier or its source. An image inside a figure is checked once, with
 --- the figure. Each call returns a filter with its own state.
 --- Engine status: undecided (q2).
---- Reason: q2 has no `FloatRefTarget` element, and gives the warning Q-11-7 for a handler of that name.
+--- Reason: q2 has no `FloatRefTarget` element, and gives the warning Q-11-7 for a handler of that name. A filter before `quarto` gets a figure div as a plain `Div`.
 --- Upstream: not filed
---- Remove when: q2 accepts a `FloatRefTarget` handler without a warning.
+--- Remove when: q2 gives filters a `FloatRefTarget` element.
 --- @param prefix string Name of the extension, shown in each warning
---- @return table Pandoc filter with `Figure` and `Image`, and `FloatRefTarget` in Quarto 1
+--- @return table Pandoc filter with `Figure` and `Image`, and `FloatRefTarget` in Quarto 1 or `Div` in Quarto 2
 --- @usage return { M.filter('my-ext') }
 function M.filter(prefix)
   if type(prefix) ~= 'string' or prefix == '' then
@@ -96,12 +96,38 @@ function M.filter(prefix)
     return nil
   end
 
-  return {
+  local filter = {
     traverse = 'topdown',
     Figure = check_figure,
-    FloatRefTarget = quarto and quarto.FloatRefTarget and check_figure,
     Image = check_image,
   }
+
+  --- Skip the images of a figure div that has a `fig-alt`.
+  --- Quarto 2 writes that text to each image of the div, except to the images
+  --- of a nested figure or table div, so a nested div is checked on its own.
+  local function check_div(div)
+    local alt = div.attributes['fig-alt']
+    if not div.identifier:match('^fig%-') or alt == nil or alt == '' then
+      return nil
+    end
+    pandoc.Div(div.content):walk({
+      traverse = 'topdown',
+      Div = function(nested)
+        if nested.identifier:match('^fig%-') or nested.identifier:match('^tbl%-') then
+          pandoc.Div({ nested }):walk(filter)
+          return nil, false
+        end
+      end,
+    })
+    return nil, false
+  end
+
+  if quarto and quarto.FloatRefTarget then
+    filter.FloatRefTarget = check_figure
+  else
+    filter.Div = check_div
+  end
+  return filter
 end
 
 -- ============================================================================
