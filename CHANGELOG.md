@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- fix: `alt-text.filter` no longer causes the warning Q-11-7 about `FloatRefTarget` on each page that Quarto 2 renders. (#80)
+- docs: The reference now says that Quarto 2 ignores the `head` of a dependency in `html.ensure_html_dependency`, and names the function to use in its place.
+
 ## 3.1.0 (2027-01-01)
 
 - feat: `engine.is_quarto_1` and `engine.is_quarto_2` tell which Quarto runs a filter, for code that has to differ between the two.

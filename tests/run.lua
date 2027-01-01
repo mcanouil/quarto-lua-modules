@@ -603,7 +603,53 @@ do
     and names:find('"d.png"', 1, true) ~= nil, true, 'the warnings name each subfigure and the later image')
   local nameless = { src = 'f.png', attributes = {}, caption = {} }
   equal(pcall(alt.filter('my-ext').Image, nameless), true, 'an image with no identifier is named by its source')
+  equal(alt.filter('my-ext').FloatRefTarget, nil, 'no FloatRefTarget handler when Quarto has no such element')
+  _G.quarto.FloatRefTarget = function() end
+  equal(type(alt.filter('my-ext').FloatRefTarget), 'function', 'a FloatRefTarget handler when Quarto has the element')
   _G.quarto = previous
+end
+
+io.stdout:write('# alt-text on both engines\n')
+
+do
+  local page = table.concat({
+    '---', 'title: Alt', 'format: html', 'filters:', '  - alt.lua', '---', '',
+    '![](bare.png)', '',
+    '![](image.png){#fig-image}', '',
+    '::: {#fig-div}', '', '![](div.png)', '', 'Caption.', '', ':::', '',
+    '![](alt.png){#fig-alt fig-alt="Text"}', '',
+    'See @fig-image and @fig-div.',
+  }, '\n') .. '\n'
+  -- Quarto 2 keeps the div of a cross-referenced figure, so the image in it gives its source.
+  local expected = {
+    quarto = { 'bare.png', 'fig-image', 'fig-div' },
+    q2 = { 'bare.png', 'fig-image', 'div.png' },
+  }
+
+  pandoc.system.with_temporary_directory('alt-text-both', function(tmp)
+    assert(os.execute('cp ' .. quote(here .. 'modules/alt-text.lua') .. ' ' .. quote(tmp)),
+      'cannot copy alt-text.lua into ' .. tmp)
+    write(tmp .. '/alt.lua', "return { dofile('alt-text.lua').filter('my-ext') }\n")
+    write(tmp .. '/page.qmd', page)
+    for _, engine_name in ipairs({ 'quarto', 'q2' }) do
+      if os.execute(engine_name .. ' --version > /dev/null 2>&1') then
+        local path = tmp .. '/' .. engine_name .. '.log'
+        local ok = os.execute('cd ' .. quote(tmp) .. ' && ' .. engine_name .. ' render page.qmd > ' .. quote(path) .. ' 2>&1')
+        local log = read(path)
+        check(ok, engine_name .. ' renders a page with the alt-text filter', log:sub(-400))
+        check(log:find('FloatRefTarget', 1, true) == nil,
+          engine_name .. ' gives no warning about the FloatRefTarget handler', log:sub(-400))
+        local _, total = log:gsub('has no alt text', '')
+        equal(total, #expected[engine_name], engine_name .. ' reports only the figures with no alt text, once each')
+        for _, name in ipairs(expected[engine_name]) do
+          check(log:find('Figure "' .. name .. '" has no alt text', 1, true) ~= nil,
+            engine_name .. ' reports ' .. name, log:sub(-400))
+        end
+      else
+        io.stdout:write('skip ', engine_name, ' alt-text checks: ', engine_name, ' is not on the PATH\n')
+      end
+    end
+  end)
 end
 
 io.stdout:write('# pandoc-helpers\n')

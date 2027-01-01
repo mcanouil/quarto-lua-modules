@@ -43,8 +43,12 @@ end
 --- A figure is named by its identifier, and an image outside a figure by its
 --- identifier or its source. An image inside a figure is checked once, with
 --- the figure. Each call returns a filter with its own state.
+--- Engine status: undecided (q2).
+--- Reason: q2 has no `FloatRefTarget` element, and gives the warning Q-11-7 for a handler of that name.
+--- Upstream: not filed
+--- Remove when: q2 accepts a `FloatRefTarget` handler without a warning.
 --- @param prefix string Name of the extension, shown in each warning
---- @return table Pandoc filter with `Figure`, `FloatRefTarget` and `Image`
+--- @return table Pandoc filter with `Figure` and `Image`, and `FloatRefTarget` in Quarto 1
 --- @usage return { M.filter('my-ext') }
 function M.filter(prefix)
   if type(prefix) ~= 'string' or prefix == '' then
@@ -95,7 +99,7 @@ function M.filter(prefix)
   return {
     traverse = 'topdown',
     Figure = check_figure,
-    FloatRefTarget = check_figure,
+    FloatRefTarget = quarto and quarto.FloatRefTarget and check_figure,
     Image = check_image,
   }
 end
