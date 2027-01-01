@@ -143,7 +143,7 @@ function M.filter(prefix)
   --- `fig-alt`. Quarto 1 drops the description of an image in a figure, so the
   --- description becomes the `alt`, except when the page shows it as a caption.
   --- @param image pandoc.Image
-  --- @param text string The `fig-alt` of the figure
+  --- @param text string The `fig-alt` of the figure, or '' when it has none
   --- @param has_caption boolean True when the page shows the description
   --- @return pandoc.Image
   local function complete_image(image, text, has_caption)
@@ -151,7 +151,10 @@ function M.filter(prefix)
       return image
     end
     local description = has_caption and '' or pandoc.utils.stringify(image.caption)
-    image.attributes.alt = description ~= '' and description or text
+    local alt = description ~= '' and description or text
+    if alt ~= '' then
+      image.attributes.alt = alt
+    end
     return image
   end
 
@@ -180,28 +183,25 @@ function M.filter(prefix)
         end
       end,
     }
-    if text ~= '' then
-      handlers.Image = function(image)
-        return complete_image(image, text, false)
+    local function visit(has_caption)
+      return function(image)
+        if text == '' then
+          check(image, name_of(float.identifier, image.src))
+          -- The main walk reads a `Figure` as a whole, and not its images.
+          if not has_caption then
+            sources[#sources + 1] = image.src
+          end
+        end
+        return complete_image(image, text, has_caption)
       end
-      handlers.Figure = function(figure)
-        return figure:walk({
-          Image = function(image)
-            return complete_image(image, text, true)
-          end,
-        }), false
-      end
-    else
-      handlers.Image = function(image)
-        check(image, name_of(float.identifier, image.src))
-        sources[#sources + 1] = image.src
-      end
+    end
+    handlers.Image = visit(false)
+    handlers.Figure = function(figure)
+      return figure:walk({ Image = visit(true) }), false
     end
 
     local blocks = pandoc.Div(float.content):walk(handlers).content
-    if text ~= '' then
-      float.content = pandoc.utils.type(float.content) == 'Blocks' and blocks or blocks[1]
-    end
+    float.content = pandoc.utils.type(float.content) == 'Blocks' and blocks or blocks[1]
     -- Outside HTML, Quarto 1 gives the text of a figure to its subfigures too.
     if has_nested and (text == '' or quarto.doc.is_format('html')) then
       -- The main walk goes on into the float, to reach the nested floats.

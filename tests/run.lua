@@ -603,6 +603,20 @@ do
     and names:find('"d.png"', 1, true) ~= nil, true, 'the warnings name each subfigure and the later image')
   local nameless = { src = 'f.png', attributes = {}, caption = {} }
   equal(pcall(alt.filter('my-ext').Image, nameless), true, 'an image with no identifier is named by its source')
+  _G.quarto.FloatRefTarget = function() end
+  recorded = {}
+  local captioned = pandoc.Blocks({ figure('', nil, pandoc.Image({}, 'g.png')) })
+  alt.filter('my-ext').FloatRefTarget({ identifier = 'fig-float', attributes = {}, content = captioned })
+  equal(table.concat(recorded, '\n'), '[my-ext] Figure "fig-float" has no alt text. Add fig-alt.',
+    'an image with no description in a captioned figure of a float is reported')
+  recorded = {}
+  local nested = pandoc.Div({}, pandoc.Attr('', {}, { ['__quarto_custom_type'] = 'FloatRefTarget' }))
+  local shared = alt.filter('my-ext')
+  shared.FloatRefTarget({ identifier = 'fig-float', attributes = {},
+    content = pandoc.Blocks({ figure('', nil, pandoc.Image('Shown', 'h.png')), nested }) })
+  shared.Image(pandoc.Image({}, 'h.png'))
+  equal(table.concat(recorded, '\n'), '[my-ext] Figure "h.png" has no alt text. Add fig-alt.',
+    'a bare image with the source of a captioned image in a float is reported')
   _G.quarto = previous
 end
 
@@ -628,6 +642,7 @@ do
       div('#fig-kids', div('#fig-kid-alt fig-alt="Kid"', '![](kid-alt.png)', 'Caption.'),
         div('#fig-kid', '![](kid.png)', 'Caption.'), 'Caption.'),
       div('#fig-own fig-alt="Text"', 'See ![Mine](own.png) ![](own-attribute.png){fig-alt="Own"}', '![Solo](solo.png)', 'Caption.'),
+      div('#fig-described', 'See ![Inline](described.png)', '![Shown](shown.png)', 'Caption.'),
       div('#tbl-alt fig-alt="Text"', '![](table.png)', 'Caption.'),
       div('fig-alt="Text"', '![](plain.png)'),
       'See @fig-image and @fig-div.',
@@ -645,7 +660,8 @@ do
     },
     ['quarto, alt.lua'] = {
       quarto = {
-        'bare.png', 'fig-image', 'div.png', 'div-empty.png', 'many-1.png', 'many-2.png', 'sub.png', 'kid.png', 'plain.png',
+        'bare.png', 'fig-image', 'div.png', 'div-empty.png', 'many-1.png', 'many-2.png', 'sub.png', 'kid.png',
+        'described.png', 'shown.png', 'plain.png',
       },
       q2 = q2_names,
     },
@@ -670,6 +686,9 @@ do
       ['own.png'] = quarto_1 and filters == 'alt.lua, quarto' and 'Mine' or 'Text',
       ['own-attribute.png'] = 'Own',
       ['solo.png'] = 'Text',
+      ['described.png'] = quarto_1 and filters == 'quarto, alt.lua' and '' or 'Inline',
+      -- Quarto 1 writes no `alt` that repeats the caption.
+      ['shown.png'] = quarto_1 and '' or 'Shown',
       ['table.png'] = quarto_1 and 'Text' or '',
       ['plain.png'] = '',
     }
