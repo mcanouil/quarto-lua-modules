@@ -140,7 +140,7 @@ local EXPECTED = {
   engine = { 'project_repo_url', 'project_site_url', 'project_kind', 'project_metadata', 'document_dir',
     'slide_level', 'is_output', 'string_to_blocks', 'decorated_code_block', 'bundle_resources',
     'add_format_resource', 'add_html_dependency', 'brand', 'document_has_brand', 'pdf_engine',
-    'use_latex_package', 'version_list', 'writes_source_code_classes' },
+    'use_latex_package', 'version_list', 'writes_source_code_classes', 'is_quarto_1', 'is_quarto_2' },
   html = { 'raw_header', 'get_extension_version', 'ensure_html_dependency', 'reset_dependencies' },
   logging = { 'fail', 'log_warning', 'log_output', 'log_debug' },
   lookup = { 'is_valid_value', 'in_array', 'keyword_to_value', 'size_to_css' },
@@ -1264,6 +1264,26 @@ do
     PANDOC_WRITER_OPTIONS = nil
     returns('`engine.slide_level` gives 2 without writer options', 2, engine.slide_level, pandoc.Meta({}))
     PANDOC_WRITER_OPTIONS = previous_writer
+
+    -- is_quarto_1 and is_quarto_2
+    -- Quarto 2 reports version 0 to a filter after `quarto` for Typst and Word.
+    for _, case in ipairs({
+      { '1.11.10', true, false },
+      { '99.9.9', true, false },
+      { '2.0.56', false, true },
+      { '0', false, true },
+    }) do
+      _G.quarto = { version = pandoc.types.Version(case[1]) }
+      equal(engine.is_quarto_1(), case[2], string.format('`engine.is_quarto_1` for version %s', case[1]))
+      equal(engine.is_quarto_2(), case[3], string.format('`engine.is_quarto_2` for version %s', case[1]))
+    end
+    _G.quarto = {}
+    equal(engine.is_quarto_1(), false, '`engine.is_quarto_1` without a version')
+    equal(engine.is_quarto_2(), false, '`engine.is_quarto_2` without a version')
+    _G.quarto = nil
+    equal(engine.is_quarto_1(), false, '`engine.is_quarto_1` without the quarto global')
+    equal(engine.is_quarto_2(), false, '`engine.is_quarto_2` without the quarto global')
+    _G.quarto = {}
 
     -- is_output
     local previous_format = FORMAT

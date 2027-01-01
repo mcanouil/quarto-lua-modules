@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- feat: `engine.is_quarto_1` and `engine.is_quarto_2` tell which Quarto runs a filter, for code that has to differ between the two.
+
 ## 3.0.0 (2026-12-31)
 
 - feat: `logging.fail` writes an error message and ends the render with exit status 1, on Quarto 1 and Quarto 2.
