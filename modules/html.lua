@@ -131,6 +131,21 @@ function M.get_extension_version()
     table.concat(searched, ', ')))
 end
 
+--- Register a dependency, and keep its `head` on Quarto 2.
+--- Only a `head` needs `engine.lua`, so an extension can vendor this module
+--- without it. Quarto 2 then ignores the `head`, with the warning Q-11-1.
+--- @param config table The dependency, as for `quarto.doc.add_html_dependency`
+local function add_dependency(config)
+  if config.head ~= nil then
+    local found, engine = pcall(load_sibling, 'engine.lua')
+    if found then
+      engine.add_html_dependency(config)
+      return
+    end
+  end
+  quarto.doc.add_html_dependency(config)
+end
+
 --- Ensure HTML dependency is added only once per document.
 --- Prevents duplicate dependency injection by tracking dependencies by name.
 --- Returns true if dependency was added, false if already present.
@@ -156,7 +171,7 @@ function M.ensure_html_dependency(config)
 
   -- Add the dependency
   config.version = config.version or M.get_extension_version()
-  quarto.doc.add_html_dependency(config)
+  add_dependency(config)
 
   -- Mark as added
   dependency_tracker[dep_key] = true

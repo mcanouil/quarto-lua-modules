@@ -260,7 +260,7 @@ do
     expected[#expected + 1] = 'json=true'
     expected = table.concat(expected, ',')
     lines[#lines + 1] = "return { probe = function()"
-    lines[#lines + 1] = "  html.ensure_html_dependency({ name = 'probe', scripts = { 'probe.js' } })"
+    lines[#lines + 1] = "  html.ensure_html_dependency({ name = 'probe', scripts = { 'probe.js' }, head = '<meta name=\"probe\">' })"
     lines[#lines + 1] = "  return pandoc.Str(table.concat(loaded, ','))"
     lines[#lines + 1] = "end }"
     write(project .. '/_extensions/probe/probe.lua', table.concat(lines, '\n') .. '\n')
@@ -287,6 +287,10 @@ do
         local dependency = engine == 'q2' and 'probe/3.2.1/probe.js' or 'probe-3.2.1/probe.js'
         check(page:find(dependency, 1, true) ~= nil,
           engine .. ' names the dependency folder with the manifest version', output:sub(-600))
+        local _, heads = page:gsub('<meta name="probe">', '')
+        equal(heads, 1, engine .. ' writes the head of a dependency once')
+        check(output:find("field 'head'", 1, true) == nil,
+          engine .. ' gives no warning about the head of a dependency', output:sub(-600))
       else
         io.stdout:write('skip ', description, ': ', engine, ' is not on the PATH\n')
       end
@@ -4051,6 +4055,15 @@ do
     local dep_ok = pcall(html.ensure_html_dependency, { name = 'z' })
     check(not dep_ok and added == nil,
       '`ensure_html_dependency` raises and adds nothing when no version can be read')
+
+    local partial = tmp .. '/partial'
+    pandoc.system.make_directory(partial, true)
+    for _, name in ipairs({ 'html.lua', 'string.lua' }) do
+      write(partial .. '/' .. name, read(here .. 'modules/' .. name))
+    end
+    from(root .. '/plain')
+    dofile(partial .. '/html.lua').ensure_html_dependency({ name = 'alone', head = 'H' })
+    equal(added and added.head, 'H', 'a dependency with a head is added when `engine.lua` is not vendored')
   end)
 
   html.reset_dependencies()

@@ -269,8 +269,9 @@ It needs `string.lua`.
 
 : Functions of `html.lua`. {.striped .hover tbl-colwidths="[38,15,47]"}
 
-Quarto 2 ignores the `head` field of `config`, with the warning Q-11-1.
-If a dependency has a `head`, register it with [`engine.add_html_dependency`](#engine.lua), which works on both engines.
+If `config` has a `head`, the function registers the dependency with [`engine.add_html_dependency`](#engine.lua), so the `head` is in the page on both engines.
+This needs `engine.lua` and the modules that it needs in the same folder.
+Without them, Quarto 2 ignores the `head`, with the warning Q-11-1.
 
 ## logging.lua
 
