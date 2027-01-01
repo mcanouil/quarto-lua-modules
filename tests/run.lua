@@ -625,6 +625,10 @@ do
       div('#fig-many-alt fig-alt="Text"', '![](many-alt-1.png)', '![](many-alt-2.png)', 'Caption.'),
       div('#fig-parent fig-alt="Text"', div('.box', '![](parent.png)'),
         div('#fig-sub', '![](sub.png)', 'Caption.'), 'Caption.'),
+      div('#fig-kids', div('#fig-kid-alt fig-alt="Kid"', '![](kid-alt.png)', 'Caption.'),
+        div('#fig-kid', '![](kid.png)', 'Caption.'), 'Caption.'),
+      div('#fig-own fig-alt="Text"', 'See ![Mine](own.png) ![](own-attribute.png){fig-alt="Own"}', '![Solo](solo.png)', 'Caption.'),
+      div('#tbl-alt fig-alt="Text"', '![](table.png)', 'Caption.'),
       div('fig-alt="Text"', '![](plain.png)'),
       'See @fig-image and @fig-div.',
     }, '\n') .. '\n'
@@ -632,21 +636,44 @@ do
 
   -- Quarto 2 keeps the div of a cross-referenced figure, so the image in it gives its source.
   -- It writes the `fig-alt` of that div to its images, but not to those of a subfigure.
-  local q2_names = { 'bare.png', 'fig-image', 'div.png', 'div-empty.png', 'many-1.png', 'many-2.png', 'sub.png', 'plain.png' }
-  -- After `quarto`, Quarto 1 has replaced each figure div, so each image gives its source, also with a `fig-alt`.
+  local q2_names = { 'bare.png', 'fig-image', 'div.png', 'div-empty.png', 'many-1.png', 'many-2.png', 'sub.png', 'kid.png', 'table.png', 'plain.png' }
+  -- Before `quarto`, Quarto 1 gives the figure. After it, each image gives its source.
   local positions = {
     ['alt.lua, quarto'] = {
-      quarto = { 'bare.png', 'fig-image', 'fig-div', 'fig-div-empty', 'fig-many', 'plain.png' },
+      quarto = { 'bare.png', 'fig-image', 'fig-div', 'fig-div-empty', 'fig-many', 'fig-sub', 'fig-kid', 'plain.png' },
       q2 = q2_names,
     },
     ['quarto, alt.lua'] = {
       quarto = {
-        'bare.png', 'fig-image', 'div.png', 'div-alt.png', 'div-empty.png', 'many-1.png', 'many-2.png',
-        'many-alt-1.png', 'many-alt-2.png', 'parent.png', 'sub.png', 'plain.png',
+        'bare.png', 'fig-image', 'div.png', 'div-empty.png', 'many-1.png', 'many-2.png', 'sub.png', 'kid.png', 'plain.png',
       },
       q2 = q2_names,
     },
   }
+
+  --- The alt text that the page must give to each image.
+  local function alts(engine_name, filters)
+    local quarto_1 = engine_name == 'quarto'
+    return {
+      ['alt.png'] = 'Text',
+      ['div.png'] = '',
+      ['div-alt.png'] = 'Text',
+      ['div-empty.png'] = '',
+      ['many-1.png'] = '',
+      ['many-alt-1.png'] = 'Text',
+      ['many-alt-2.png'] = 'Text',
+      ['parent.png'] = 'Text',
+      ['sub.png'] = '',
+      ['kid-alt.png'] = 'Kid',
+      ['kid.png'] = '',
+      -- Only a filter before `quarto` on Quarto 1 still sees the description.
+      ['own.png'] = quarto_1 and filters == 'alt.lua, quarto' and 'Mine' or 'Text',
+      ['own-attribute.png'] = 'Own',
+      ['solo.png'] = 'Text',
+      ['table.png'] = quarto_1 and 'Text' or '',
+      ['plain.png'] = '',
+    }
+  end
 
   pandoc.system.with_temporary_directory('alt-text-both', function(tmp)
     assert(os.execute('cp ' .. quote(here .. 'modules/alt-text.lua') .. ' ' .. quote(tmp)),
@@ -671,6 +698,16 @@ do
           table.sort(expected[engine_name])
           equal(table.concat(names, ' '), table.concat(expected[engine_name], ' '),
             label .. ' reports only the figures with no alt text, once each')
+          local images = {}
+          for image in read(tmp .. '/page.html'):gmatch('<img[^>]*>') do
+            images[image:match('src="([^"]*)"') or ''] = image
+          end
+          for source, alt in pairs(alts(engine_name, filters)) do
+            local image = images[source] or ''
+            local _, count = image:gsub(' alt="', '')
+            equal(image:match(' alt="([^"]*)"') or '', alt, label .. ' gives ' .. source .. ' its alt text')
+            check(image ~= '' and count <= 1, label .. ' writes the alt text of ' .. source .. ' once', image)
+          end
         end
       else
         io.stdout:write('skip ', engine_name, ' alt-text checks: ', engine_name, ' is not on the PATH\n')
